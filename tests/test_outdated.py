@@ -93,7 +93,7 @@ def test_needs_no_other_repo(repo, capsys):
 def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
     _, out, _ = run(repo, capsys)
     header = "Pin Kind Pinned Latest Waiting"
-    assert lines(out.split("To paste")[0]) == [
+    assert lines(out.split("Not checked")[0]) == [
         str(repo / "versions.yml"),   # the file's full path: unambiguous, and a terminal can open it
         header,
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
@@ -120,10 +120,34 @@ def test_says_a_range_plainly(spec, said):
     assert outdated.plain(SpecifierSet(spec)) == said
 
 
-def test_prints_the_new_installer_checksum_to_paste(repo, capsys):
+def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsys):
+    before = (repo / "versions.yml").read_text()
+    code, out, _ = run(repo, capsys, "--update")
+    assert code == 0
+    digest = hashlib.sha256(b"the installer of 1.1.0").hexdigest()
+    expected = (before.replace('bootstrap_uv: "1.0.0"', 'bootstrap_uv: "1.1.0"')
+                .replace(f'bootstrap_uv_installer_sha256: "{"a" * 64}"', f'bootstrap_uv_installer_sha256: "{digest}"')
+                .replace('python_version: "3.13.1"', 'python_version: "3.13.4"')
+                .replace('bootstrap_ansible: "13.0.0"', 'bootstrap_ansible: "14.0.0"')
+                .replace('bootstrap_ansible_core: "2.20.0"     # what runs playbooks', 'bootstrap_ansible_core: "2.21.3"     # what runs playbooks'))
+    assert (repo / "versions.yml").read_text() == expected   # comments and the other lines as they were
+    assert f"Updated {repo / 'versions.yml'}: uv 1.1.0, python 3.13.4, ansible 14.0.0, ansible-core 2.21.3" in " ".join(out.split())
+
+
+def test_without_update_nothing_is_written(repo, capsys):
+    before = (repo / "versions.yml").read_text()
     _, out, _ = run(repo, capsys)
-    pasted = out.split("To paste into versions.yml\n")[1].split("\n\n")[0].splitlines()
-    assert pasted == [f'  bootstrap_uv_installer_sha256: "{hashlib.sha256(b"the installer of 1.1.0").hexdigest()}"   # uv 1.1.0']
+    assert (repo / "versions.yml").read_text() == before
+    assert "To paste" not in out
+    assert "toolchain-outdated --update writes the 4 newer versions into" in " ".join(out.split())
+
+
+def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):
+    before = (repo / "versions.yml").read_text()
+    pages = {url: page for url, page in PAGES.items() if "ansible-core" not in url}
+    code, _, err = run(repo, capsys, "--update", pages=pages)
+    assert code == 2 and (repo / "versions.yml").read_text() == before
+    assert "Nothing updated: not every pin could be checked" in " ".join(err.split())
 
 
 def test_says_what_it_doesnt_check(repo, capsys):
@@ -151,11 +175,11 @@ def test_only_the_note_wraps_in_a_narrow_terminal(repo, capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "80")
     outdated.main([], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW, progress=lambda _: None)
     out = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
-    table = lines(out.split("To paste")[0])
+    table = lines(out.split("Not checked")[0])
     assert "Pin Kind Pinned Latest Waiting" in table
     assert "uv astral.sh installer 1.0.0 1.1.0 13 days" in table
     assert "ruff 0.1.0 0.2.0 7 days" in table
-    assert max(len(line) for line in out.split("To paste")[0].splitlines()) <= 80   # the paste lines stay whole
+    assert max(len(line) for line in out.split("Not checked")[0].splitlines()) <= 80   # the tables; the lines after them stay whole
 
 
 def test_a_listing_that_cant_be_read_fails_but_the_rest_is_still_shown(repo, capsys):

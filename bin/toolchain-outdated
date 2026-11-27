@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Which of versions.yml's and pyproject.toml's pins are behind their latest release, and for how long.
-# Changes nothing; for uv it prints the new installer checksum to paste into versions.yml.
+# Every pin of versions.yml and pyproject.toml, and which are behind their latest release, and for how long.
 #
-#   toolchain-outdated
+#   toolchain-outdated            the report; changes nothing
+#   toolchain-outdated --update   also writes the newer versions (and uv's installer checksum) into versions.yml
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"   # uv (setup-toolchain)
 repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"

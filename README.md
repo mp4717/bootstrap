@@ -23,15 +23,13 @@ here instead of pinning them again.
 
 ## Changing a pin
 
-`bin/toolchain-outdated` lists the pins that are behind their latest release (in `versions.yml` and
-`pyproject.toml`), and for a new uv prints its installer's SHA-256 line to paste. Edit `versions.yml`
-(one `name: "version"` per line); by hand, the checksum is:
+`bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`) and which are behind
+their latest release. `bin/toolchain-outdated --update` writes the newer versions into `versions.yml`,
+with uv's installer checksum (one script for every platform), and writes nothing if a lookup failed.
+Check with `git diff`, run `bin/setup-toolchain`, commit, then run `bin/setup-toolchain` on the other
+machines.
 
-```bash
-curl -LsSf https://astral.sh/uv/<version>/install.sh | shasum -a 256
-```
-
-Then run `bin/setup-toolchain` on each machine.
+A dev tool in `pyproject.toml`: change its version, then `uv lock` and `bin/toolchain-test`.
 
 ## Development
 

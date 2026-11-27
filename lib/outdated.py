@@ -126,6 +126,15 @@ def plain(spec: SpecifierSet) -> str:
     return said if parts[-1] == "0" else f"{said} from {specs[0].version}"
 
 
+def set_pins(path: Path, values: dict[str, str]) -> None:
+    """Write new values into a versions.yml: only the quoted value on each `name: "…"` line changes."""
+    text = path.read_text()
+    for name, value in values.items():
+        text, found = re.subn(rf'^({name}: *")[^"]*(")', rf"\g<1>{value}\g<2>", text, count=1, flags=re.MULTILINE)
+        assert found, f"{name} not in {path}"
+    path.write_text(text)
+
+
 def read_versions(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     """A versions.yml as setup-toolchain reads it, one line each: its entries, and the keys of each checksum
     block (<name>_sha256:, its entries indented below it)."""
@@ -144,6 +153,7 @@ class Checker:
         self.fetch, self.run, self.show, self.done = fetch, run, show, done
         self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
+        self.updates: dict[Path, list[tuple[str, str, str]]] = {}   # file -> (entry, new value, what it says: "uv 1.1.0" or "")
         self.unchecked: list[str] = []
         self.failed: list[str] = []
         self.checked = 0
@@ -171,6 +181,10 @@ class Checker:
             members.sort(key=lambda b: order.index(b.where))
         self.pins += members
         self.done(group, members)
+
+    def update(self, path: Path, entry: str, value: str, said: str = "") -> None:
+        """A new value --update writes into the versions.yml at `path`; `said` names it in the report ("" for a checksum)."""
+        self.updates.setdefault(path, []).append((entry, value, said))
 
     def unlisted(self, label: str, entries: dict[str, str], known: set[str]) -> None:
         self.unchecked += [f"{label}: {entry}" for entry, value in entries.items()
@@ -240,9 +254,10 @@ def toolchain_steps(repo: Path) -> Steps:
             if found := newer(releases, tools[entry], allowed):
                 (_, _, latest), pin.since = found
                 pin.behind = True
-                if entry == "bootstrap_uv":
+                c.update(repo / "versions.yml", entry, latest, f"{project} {latest}")
+                if entry == "bootstrap_uv":   # one script for every platform; it checks the download against its own checksums
                     digest = hashlib.sha256(c.fetch(f"https://astral.sh/uv/{latest}/install.sh")).hexdigest()
-                    c.paste.setdefault("versions.yml", []).append(f'bootstrap_uv_installer_sha256: "{digest}"   # uv {latest}')
+                    c.update(repo / "versions.yml", "bootstrap_uv_installer_sha256", digest)
 
         def versions_python() -> None:
             minor = ".".join(tools[PYTHON].split(".")[:2])
@@ -251,6 +266,8 @@ def toolchain_steps(repo: Path) -> Steps:
             pin = Pin(setup, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
             if versions:
                 pin.latest, pin.behind = str(max(versions)), max(versions) > Version(tools[PYTHON])
+            if pin.behind:
+                c.update(repo / "versions.yml", PYTHON, pin.latest, f"python {pin.latest}")
             c.add(pin)
 
         # uv, the Python it installs, then Ansible on that Python (ansible before ansible-core: its requirement)
@@ -274,7 +291,8 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, a summary.
     prog/steps/source: another repo's command, its pins (Checker calls), and the file to teach about new pins."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
-    parser.parse_args(argv)
+    parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml")
+    args = parser.parse_args(argv)
     now = now or datetime.now(UTC)
     steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[1])
     # Colors and the spinner only in a terminal; elsewhere (a pipe, a file) plain text, wide enough not to wrap.
@@ -327,12 +345,22 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for line in c.unchecked:
             out.print(Text(f"  {line}"), soft_wrap=True)
         out.print()
+    for path, changes in c.updates.items():
+        said = [s for _, _, s in changes if s]
+        if not args.update:
+            out.print(Text(f"{prog} --update writes the {len(said)} newer versions into {path}", style="bold"), soft_wrap=True)
+        elif not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
+            set_pins(path, {entry: value for entry, value, _ in changes})
+            out.print(Text(f"Updated {path}: {', '.join(said)}", style="bold green"), soft_wrap=True)
+        out.print()
     out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",
                             (f"{len(c.behind)} behind", "bold yellow" if c.behind else "bold green")))
     if c.failed:
         err.print(Text("Could not be checked:", style="bold red"))
         for line in c.failed:
             err.print(Text(f"  {line}"), soft_wrap=True)
+        if args.update and c.updates:
+            err.print(Text("Nothing updated: not every pin could be checked.", style="bold red"))
         return 2
     return 0
 
