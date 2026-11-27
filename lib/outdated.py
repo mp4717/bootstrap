@@ -196,17 +196,23 @@ class Checker:
 
         self.look(text, req.name, lookup)
 
-    def pyproject_groups(self, path: Path) -> dict[str, list[str]]:
-        """A pyproject.toml's requirements: dependencies, each dependency group, build-system.requires."""
+    def pyproject(self, path: Path, label: str) -> None:
+        """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
+        name), build-system. The heading names the file, and the section when the file has more than one."""
         project = tomllib.loads(path.read_text())
-        return {"dependencies": project.get("project", {}).get("dependencies", []),
-                **{f"dependency-groups.{name}": reqs for name, reqs in project.get("dependency-groups", {}).items()},
-                "build-system.requires": project.get("build-system", {}).get("requires", [])}
+        sections = {"dependencies": project.get("project", {}).get("dependencies", []),
+                    **project.get("dependency-groups", {}),
+                    "build-system": project.get("build-system", {}).get("requires", [])}
+        sections = {name: reqs for name, reqs in sections.items() if reqs}
+        for name, reqs in sections.items():
+            group = f"In {label} · {name}" if len(sections) > 1 else f"In {label}"
+            for text in reqs:
+                self.requirement(group, text)
+            self.finish(group)
 
 
 # This repo's pins
-SETUP = "Installed by setup-toolchain (versions.yml)"
-DEV = "Development tools (pyproject.toml)"
+SETUP = "In versions.yml"
 PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible": "ansible", "bootstrap_ansible_core": "ansible-core",
         "bootstrap_ansible_lint": "ansible-lint"}
 PYTHON = "python_version"
@@ -256,10 +262,7 @@ def toolchain_steps(repo: Path) -> Steps:
                 c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
         c.finish(SETUP, order=list(tools))   # in the order of the file
         c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
-        for reqs in c.pyproject_groups(repo / "pyproject.toml").values():
-            for text in reqs:
-                c.requirement(DEV, text)
-        c.finish(DEV)
+        c.pyproject(repo / "pyproject.toml", "pyproject.toml")
 
     return steps
 
@@ -289,9 +292,9 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     def table(group: str, members: list[Pin]) -> None:
         if not members:
             return
-        title, _, where = group.partition(" (")
-        # the heading on its own line: a Table title wraps to the table's width
-        out.print(Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")))
+        # the heading (the group: In <file>[ · <section>]) on its own line: a Table title wraps to the table's width
+        file, dot, section = group.partition(" · ")
+        out.print(Text.assemble((file, "bold magenta"), (dot + section, "dim")))
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
             t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))

@@ -94,7 +94,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
     _, out, _ = run(repo, capsys)
     header = "Pin Kind Pinned Latest Waiting"
     assert lines(out.split("To paste")[0]) == [
-        "Installed by setup-toolchain · versions.yml",
+        "In versions.yml",
         header,
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
         "python Python, via uv 3.13.1 3.13.4 ?",
@@ -105,7 +105,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         # the notes, below the table: they don't widen it
         "python: the latest this uv can install",
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
-        "Development tools · pyproject.toml",
+        "In pyproject.toml",   # one section only: no section name
         header,
         "ruff Python package 0.1.0 0.2.0 7 days",
         "pytest Python package 9.0.0 9.0.1 1 day",
@@ -141,7 +141,7 @@ def test_prints_each_table_as_soon_as_its_group_is_looked_up(repo, capsys):
 
     outdated.main([], repo=repo, fetch=fetch, run=uv_python, now=NOW, progress=lambda _: None)
     before_ruff = "".join(out for url, out in seen[:next(i for i, (u, _) in enumerate(seen) if "ruff" in u) + 1])
-    assert "Installed by setup-toolchain" in before_ruff and "Development tools" not in before_ruff
+    assert "In versions.yml" in before_ruff and "In pyproject.toml" not in before_ruff
     assert "pins checked" not in "".join(out for _, out in seen)   # the summary at the end
 
 
