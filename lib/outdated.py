@@ -303,9 +303,9 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                       Text(b.latest),
                       wait_cell(b))
         out.print(t)
-        for b in members:   # below the table, so a long note doesn't widen it
+        for b in members:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if b.note:
-                out.print(Text.assemble((f"{b.name}: ", "dim"), (b.note, "dim italic")))
+                out.print(Text.assemble(" ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
         out.print()
 
     if progress is None and out.is_terminal:
