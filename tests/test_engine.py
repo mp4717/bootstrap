@@ -92,7 +92,7 @@ restic_sha256:   # per platform
   linux_amd64: "bb"
 '''
 RESTIC_FILES = [VersionsFile("versions.yml", {"restic_version": GitHub("restic/restic", checksum=SumsFile(
-    "restic_sha256", "https://github.com/restic/restic/releases/download/{tag}/SHA256SUMS", "restic_{version}_{key}.bz2"))})]
+    "restic_sha256", "SHA256SUMS", "restic_{version}_{key}.bz2"))})]
 RESTIC_PAGES = {
     "https://api.github.com/repos/restic/restic/releases?per_page=100": github_page({"v0.19.1": "2026-01-01",
                                                                                      "v0.20.0": "2026-11-01"}),
@@ -115,7 +115,7 @@ def test_update_writes_asset_digests(tmp_path, capsys):
     text = 'restic_browser_version: "0.3.3"\nrestic_browser_sha256:\n  macOS: "aa"\n  linux: "bb"\n'
     versions.write_text(text)
     files = [VersionsFile("versions.yml", {"restic_browser_version": GitHub("emuell/restic-browser", checksum=AssetDigests(
-        "restic_browser_sha256", "emuell/restic-browser", "Restic-Browser-{tag}-{key}.zip"))})]
+        "restic_browser_sha256", "Restic-Browser-{tag}-{key}.zip"))})]
     assets = [{"name": f"Restic-Browser-v0.4.0-{key}.zip", "digest": f"sha256:{digest}"}
               for key, digest in {"macOS": "cc", "linux": "dd", "windows": "ee"}.items()]
     pages = {
@@ -137,6 +137,17 @@ def test_a_missing_checksum_key_fails_the_lookup(tmp_path, capsys):
     code, _, err = check(tmp_path, capsys, RESTIC_FILES, "--update", pages=pages)
     assert code == 2 and versions.read_text() == RESTIC
     assert "restic_version: LookupError" in err
+
+
+def test_a_github_recipe_on_another_source_is_not_checked(tmp_path, capsys):
+    versions = tmp_path / "versions.yml"
+    versions.write_text(RESTIC)
+    files = [VersionsFile("versions.yml", {"restic_version": PyPI("restic", checksum=SumsFile(
+        "restic_sha256", "SHA256SUMS", "restic_{version}_{key}.bz2"))})]
+    pages = {"https://pypi.org/pypi/restic/json": pypi_page({"0.19.1": "2026-01-01", "0.20.0": "2026-11-01"})}
+    code, _, err = check(tmp_path, capsys, files, "--update", pages=pages)
+    assert code == 2 and versions.read_text() == RESTIC
+    assert "restic_version: LookupError: SumsFile needs a GitHub release, not a Python package" in " ".join(err.split())
 
 
 def test_update_locks_every_pyproject(tmp_path, capsys):

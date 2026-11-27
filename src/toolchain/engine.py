@@ -91,7 +91,7 @@ class Check:
                 release, pin.since = found
                 pin.behind = True
                 if checksum:
-                    digests = checksum.digests(release, list(versions.blocks.get(checksum.entry, {})), self.fetch)
+                    digests = checksum.digests(source, release, list(versions.blocks.get(checksum.entry, {})), self.fetch)
                     (entries if isinstance(digests, str) else blocks)[checksum.entry] = digests
                 entries[entry] = source.value(release)
                 said.append(f"{pin.name} {entries[entry]}")

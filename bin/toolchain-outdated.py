@@ -14,6 +14,9 @@ from pathlib import Path
 from toolchain import engine
 from toolchain.pins import InstallerSha256, PyPI, Pyproject, UvPython, VersionsFile
 
+SCRIPT = Path(__file__).resolve()
+REPO = SCRIPT.parents[1]   # this repo; the tests pass a made-up one
+
 FILES = [
     VersionsFile("versions.yml", {
         # uv: a program, installed by its own installer (one script for every platform); PyPI only lists its versions
@@ -27,8 +30,8 @@ FILES = [
 
 
 def main(argv: list[str] | None = None, repo: Path | None = None, **kw) -> int:
-    return engine.main(argv, files=FILES, repo=repo or Path(__file__).resolve().parents[1], prog="toolchain-outdated",
-                       update_prog="toolchain-update", source="bin/toolchain-outdated.py", **kw)
+    return engine.main(argv, files=FILES, repo=repo or REPO, prog="toolchain-outdated",
+                       update_prog="toolchain-update", source=str(SCRIPT.relative_to(REPO)), **kw)
 
 
 if __name__ == "__main__":

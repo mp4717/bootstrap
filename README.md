@@ -28,10 +28,11 @@ here instead of pinning them again. They also use:
   OS keyring. Each repo has a one-line `vault-pass-client` that runs it with its name, for Ansible.
 - `lib/pins.sh`: `pin <name> <file>` reads a pin of a versions.yml with plain bash.
 - the `toolchain` package (`src/toolchain`): the engine of their own `*-outdated` commands. `pins` is what a
-  repo declares as data (the files that hold its pins, where each is published), `releases` looks the
-  releases up (PyPI, GitHub, the Pythons uv can install, Ansible Galaxy), `files` reads and writes
-  `versions.yml`, `pyproject.toml` and `requirements.yml`, `report` prints the tables, and `engine` runs
-  them (`engine.main`).
+  repo declares as data (the files that hold its pins, where each is published, and where a pin's new
+  checksums come from: an installer's URL, or its GitHub release's checksum file or asset digests),
+  `releases` looks the releases up (PyPI, GitHub, the Pythons uv can install, Ansible Galaxy), `files`
+  reads and writes `versions.yml`, `pyproject.toml` and `requirements.yml`, `report` prints the tables,
+  and `engine` runs them (`engine.main`).
 
 Each repo follows one pattern: a `bin/<repo>-outdated.py` holding its table of pins, which calls
 `engine.main`, run by `bin/<repo>-outdated` (and `<repo>-update`). `bin/toolchain-outdated.py` is this

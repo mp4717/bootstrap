@@ -1,3 +1,5 @@
+import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -147,6 +149,26 @@ def test_stops_at_a_shadowed_uv_elsewhere(run_toolchain):
 def test_own_uv_twice_on_path_is_not_another(run_toolchain):
     result = run_toolchain(uv="own", local_bin_on_path=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_stops_when_the_installer_puts_no_uv_there(run_toolchain, tmp_path):
+    installer = tmp_path / "writes-nothing.sh"
+    installer.write_text("#!/bin/sh\n")
+    versions = run_toolchain.checkout / "versions.yml"
+    versions.write_text(versions.read_text().replace(run_toolchain.installer_sha256,
+                                                     hashlib.sha256(installer.read_bytes()).hexdigest()))
+    result = run_toolchain(uv="missing", extra_env={"TOOLCHAIN_TEST_INSTALLER": str(installer)})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"The uv installer did not put uv {run_toolchain.uv_version} at {run_toolchain.own_uv}" in result.stderr
+
+
+def test_own_uv_through_a_symlinked_folder_is_not_another(run_toolchain, tmp_path):
+    linked = tmp_path / "linked-bin"   # a PATH entry that is ~/.local/bin by another name
+    linked.symlink_to(run_toolchain.own_uv.parent)
+    path = os.pathsep.join(str(tmp_path / name) for name in ("linked-bin", "fakes", "elsewhere", "host"))
+    result = run_toolchain(uv="own", extra_env={"PATH": path})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Another uv" not in result.stderr
 
 
 def test_installs_uv_in_its_own_folder_whatever_the_environment_says(run_toolchain):

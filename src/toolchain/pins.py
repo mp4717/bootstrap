@@ -11,7 +11,8 @@ from toolchain.releases import Fetch, Release, Run, github, pypi, uv_pythons
 
 # Checksums: where the new ones come from once a pin moves. `entry` is what they are written to in versions.yml: one line
 # (a str) or a block (a dict: one digest per key the block already has). Patterns take {version} (as 1.2.3), {tag} (the
-# release's name where it is published, as v1.2.3) and {key} (a key of the block).
+# release's name where it is published, as v1.2.3) and {key} (a key of the block). digests() is given the pin's source: a
+# recipe that reads a GitHub release (SumsFile, AssetDigests) takes its repo from there.
 
 
 def _fill(pattern: str, release: Release, key: str = "") -> str:
@@ -28,25 +29,34 @@ def _pick(found: dict[str, str], pattern: str, release: Release, keys: list[str]
     return digests
 
 
+def _repo(recipe: object, source: "Source") -> str:
+    """The GitHub repo of the source a recipe reads a release of; any other source is a LookupError (not checked)."""
+    if not isinstance(source, GitHub):
+        raise LookupError(f"{type(recipe).__name__} needs a GitHub release, not a {source.kind}")
+    return source.repo
+
+
 @dataclass(frozen=True)
 class InstallerSha256:
     """The SHA-256 of one file (an installer script), written to a single line."""
     entry: str
     url: str
 
-    def digests(self, release: Release, keys: list[str], fetch: Fetch) -> str:
+    def digests(self, source: "Source", release: Release, keys: list[str], fetch: Fetch) -> str:
         return hashlib.sha256(fetch(_fill(self.url, release))).hexdigest()
 
 
 @dataclass(frozen=True)
 class SumsFile:
-    """A release's checksum file of `<digest>  <file>` lines, one entry per key of a block."""
+    """A checksum file of `<digest>  <file>` lines, attached to the GitHub release as `asset`; one entry per key of a
+    block."""
     entry: str
-    url: str
+    asset: str
     file: str
 
-    def digests(self, release: Release, keys: list[str], fetch: Fetch) -> dict[str, str]:
-        lines = (line.split() for line in fetch(_fill(self.url, release)).decode().splitlines() if line.strip())
+    def digests(self, source: "Source", release: Release, keys: list[str], fetch: Fetch) -> dict[str, str]:
+        url = f"https://github.com/{_repo(self, source)}/releases/download/{release.name}/{_fill(self.asset, release)}"
+        lines = (line.split() for line in fetch(url).decode().splitlines() if line.strip())
         return _pick({name: digest for digest, name in lines}, self.file, release, keys)
 
 
@@ -54,11 +64,11 @@ class SumsFile:
 class AssetDigests:
     """The SHA-256 GitHub lists for each file of a release (no checksum file), one entry per key of a block."""
     entry: str
-    repo: str
     file: str
 
-    def digests(self, release: Release, keys: list[str], fetch: Fetch) -> dict[str, str]:
-        assets = json.loads(fetch(f"https://api.github.com/repos/{self.repo}/releases/tags/{release.name}"))["assets"]
+    def digests(self, source: "Source", release: Release, keys: list[str], fetch: Fetch) -> dict[str, str]:
+        url = f"https://api.github.com/repos/{_repo(self, source)}/releases/tags/{release.name}"
+        assets = json.loads(fetch(url))["assets"]
         return _pick({a["name"]: (a.get("digest") or "").removeprefix("sha256:") for a in assets}, self.file, release, keys)
 
 
@@ -150,6 +160,7 @@ class Pyproject:
 @dataclass(frozen=True)
 class Requirements:
     """An Ansible requirements.yml: its collections, from Ansible Galaxy, compared with the latest release that runs on
-    the ansible_core_version of the versions.yml at `ansible_core_from`."""
+    the ansible_core_version of the versions.yml at `ansible_core_from`. Unlike the other paths, `ansible_core_from` is an
+    absolute Path: that file is in another repo (the toolchain's)."""
     path: str
     ansible_core_from: Path

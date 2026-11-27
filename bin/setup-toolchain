@@ -12,13 +12,13 @@ repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 cd "$repo"
 [[ $# -eq 0 ]] || { echo 'Usage: setup-toolchain' >&2; exit 2; }
 
-versions=versions.yml
+versions="$repo/versions.yml"
 # shellcheck source=../lib/pins.sh
 source "$repo/lib/pins.sh"
-UV_VERSION="$(pin uv_version "$repo/versions.yml")"
-UV_INSTALLER_SHA256="$(pin uv_installer_sha256 "$repo/versions.yml")"
-ANSIBLE_CORE_VERSION="$(pin ansible_core_version "$repo/versions.yml")"
-PYTHON_VERSION="$(pin python_version "$repo/versions.yml")"
+UV_VERSION="$(pin uv_version "$versions")"
+UV_INSTALLER_SHA256="$(pin uv_installer_sha256 "$versions")"
+ANSIBLE_CORE_VERSION="$(pin ansible_core_version "$versions")"
+PYTHON_VERSION="$(pin python_version "$versions")"
 export PATH="$HOME/.local/bin:$PATH"
 os="$(uname -s)"
 login_user="${USER:-$(id -un)}"   # unset in some su / non-login shells
@@ -57,7 +57,7 @@ fi
 own_uv="$HOME/.local/bin/uv"
 others=()
 while IFS= read -r found; do
-  [[ "$found" == "$own_uv" ]] || others+=("$found")
+  [[ "$(dirname "$found")" -ef "$(dirname "$own_uv")" ]] || others+=("$found")   # its folder by any name (symlinks)
 done < <(type -ap uv)
 if [[ ${#others[@]} -gt 0 ]]; then
   for found in "${others[@]}"; do
@@ -80,7 +80,7 @@ if [[ "$have_uv" != "$UV_VERSION" ]]; then
   else got="$(shasum -a 256 "$installer")"                                    # macOS
   fi
   [[ "${got%% *}" == "$UV_INSTALLER_SHA256" ]] || {
-    echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (uv_installer_sha256 in $versions)" >&2
+    echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (uv_installer_sha256 in $(tilde "$versions"))" >&2
     exit 1
   }
   env UV_INSTALL_DIR="$(dirname "$own_uv")" UV_NO_MODIFY_PATH=1 sh "$installer"
