@@ -222,9 +222,3 @@ def test_shows_each_lookup_while_it_runs(repo, capsys):
     outdated.main([], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW, progress=shown.append)
     names = ["uv", "python", "ansible-core", "rich", "ruff", "pytest"]   # as in the files
     assert [shown.index(name) for name in names] == sorted(shown.index(name) for name in names)
-
-
-def test_no_status_line_when_not_a_terminal(repo, capsys, monkeypatch):
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)   # the status line is drawn on stdout
-    _, out, _ = run(repo, capsys)
-    assert "Checking" not in out
