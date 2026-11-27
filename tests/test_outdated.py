@@ -168,7 +168,7 @@ def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):
 def test_says_what_it_doesnt_check(repo, capsys):
     _, out, _ = run(repo, capsys)
     block = out.split("Not checked")[1].split("\n\n")[0].splitlines()
-    assert block[0] == " (teach lib/outdated.py where their releases are)" and block[1:] == ["  versions.yml: new_tool"]
+    assert block[0] == " (teach src/toolchain/outdated.py where their releases are)" and block[1:] == ["  versions.yml: new_tool"]
 
 
 def test_prints_each_table_as_soon_as_its_group_is_looked_up(repo, capsys):
@@ -259,7 +259,7 @@ def test_collections_are_compared_with_the_latest_that_runs_on_the_pinned_ansibl
         "community.general 1.0.0 2.0.0 30 days",   # not 3.0.0 (a newer ansible-core) nor 2.1.0rc1 (a pre-release)
         "ansible.posix 2.0.0 2.0.0",
         "community.general: 3.0.0 needs a newer ansible-core than 2.22.0",
-        "Not checked (teach lib/outdated.py where their releases are)",
+        "Not checked (teach src/toolchain/outdated.py where their releases are)",
     ]
     assert "requirements.yml: some.unpinned" in lines(out)   # no version: nothing to compare
 

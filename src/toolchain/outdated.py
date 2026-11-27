@@ -352,7 +352,7 @@ def toolchain_steps(repo: Path) -> Steps:
 def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch = http_fetch, run: Run = run_command,
          now: datetime | None = None, progress: Callable[[str], None] | None = None, *,
          prog: str = "toolchain-outdated", update_prog: str = "toolchain-update", steps: Steps | None = None,
-         source: str = "lib/outdated.py") -> int:
+         source: str = "src/toolchain/outdated.py") -> int:
     """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, how to update.
     prog/update_prog/steps/source: another repo's report command, the command that writes its pins (it passes
     --update), its pins (Checker calls), and the file to teach about new pins."""
