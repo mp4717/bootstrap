@@ -24,8 +24,8 @@ os="$(uname -s)"
 login_user="${USER:-$(id -un)}"   # unset in some su / non-login shells
 
 # Output: one row per tool (✓ name version where  details); a line of its own only for what changes
-if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then green=$'\e[32m' yellow=$'\e[33m' dim=$'\e[2m' reset=$'\e[0m'
-else green='' yellow='' dim='' reset=''; fi
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then green=$'\e[32m' dim=$'\e[2m' reset=$'\e[0m'
+else green='' dim='' reset=''; fi
 say() { printf '→ %s\n' "$*"; }
 tilde() { if [[ "$1" == "$HOME"/* ]]; then echo "~${1#"$HOME"}"; else echo "$1"; fi; }
 row() {   # row <mark> <name> <version> <where> [details]
@@ -52,8 +52,25 @@ if [[ "$os" == Linux ]]; then
   command -v secret-tool >/dev/null || { say "Installing secret-tool"; linux_install libsecret-tools libsecret; }
 fi
 
-# 2. uv, pinned (user-local; don't let the installer edit shell files: step 5 puts ~/.local/bin on PATH)
-if ! command -v uv >/dev/null; then
+# 2. uv, pinned: the toolchain's own, ~/.local/bin/uv, is the only one. Another uv anywhere on PATH stops it, even
+#    behind its own: the user's login shell may put that one first.
+own_uv="$HOME/.local/bin/uv"
+others=()
+while IFS= read -r found; do
+  [[ "$found" == "$own_uv" ]] || others+=("$found")
+done < <(type -ap uv)
+if [[ ${#others[@]} -gt 0 ]]; then
+  for found in "${others[@]}"; do
+    echo "Another uv is at $found: remove it (brew uninstall uv, or your package manager), then run setup-toolchain again." >&2
+  done
+  echo "The toolchain's own, $(tilde "$own_uv"), is to be the only uv." >&2
+  exit 1
+fi
+# Missing or at another version (up or down): the pinned installer, checked, installs it there or replaces it. Not
+# uv self update, which fetches an installer without the pinned checksum. The installer must not edit shell files:
+# step 5 puts ~/.local/bin on PATH.
+have_uv="$("$own_uv" --version 2>/dev/null | awk '{print $2}' || true)"   # "uv 0.13.10 (…)"
+if [[ "$have_uv" != "$UV_VERSION" ]]; then
   say "Installing uv $UV_VERSION"
   # Downloaded first and run only if it is the pinned installer, not piped straight into sh
   installer="$(mktemp)"
@@ -67,17 +84,10 @@ if ! command -v uv >/dev/null; then
     exit 1
   }
   env UV_NO_MODIFY_PATH=1 sh "$installer"
+  have_uv="$("$own_uv" --version 2>/dev/null | awk '{print $2}' || true)"
+  [[ "$have_uv" == "$UV_VERSION" ]] || { echo "The uv installer did not put uv $UV_VERSION at $own_uv" >&2; exit 1; }
 fi
-have_uv="$(uv --version | awk '{print $2}')"   # "uv 0.13.7 (…)"
-if [[ "$have_uv" == "$UV_VERSION" ]]; then
-  ok uv "$UV_VERSION" "$(command -v uv)"
-else
-  row "${yellow}!${reset}" uv "$have_uv" "$(command -v uv)" "pinned: $UV_VERSION"
-  {
-    echo "Note: uv $have_uv found ($(command -v uv)); the pinned version is $UV_VERSION. Update it the way" >&2
-    echo "it was installed (brew upgrade uv, or: uv self update $UV_VERSION), or change uv_version in $versions." >&2
-  }
-fi
+ok uv "$UV_VERSION" "$own_uv"
 
 # 3. Python, pinned and uv-managed, as python / python3 / python3.x in ~/.local/bin (ahead of the system's)
 have_python="$("$HOME/.local/bin/python3" -c 'import platform; print(platform.python_version())' 2>/dev/null || true)"

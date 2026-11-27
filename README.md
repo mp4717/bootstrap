@@ -2,7 +2,8 @@
 
 The minimum the repos that build on it need to run, for a user on macOS, Ubuntu or Fedora, at pinned versions:
 
-- **uv**, from its official installer, checked against a pinned SHA-256
+- **uv**, as `~/.local/bin/uv`, from its official installer checked against a pinned SHA-256: the
+  only uv (another one on PATH, Homebrew's say, stops it until removed); a new pin installs it again
 - **Python**, uv-managed, as `python` / `python3` in `~/.local/bin`
 - **ansible-core**, in its own uv tool environment on that Python: no collections (a repo that needs
   some installs them itself, pinned) and no tools for working on the repos (ansible-lint: the

@@ -3,8 +3,8 @@
 # Repos that build on the toolchain read this file too (as ../toolchain/versions.yml) instead of
 # pinning these again.
 
-# uv, installed by setup-toolchain where there is none (it then installs Python and Ansible).
-# A uv from elsewhere (Homebrew) is kept; setup-toolchain says when its version differs.
+# uv, installed by setup-toolchain as ~/.local/bin/uv, the only uv (it then installs Python and Ansible). At another
+# version, the pinned installer moves it to this one; a uv anywhere else on PATH (Homebrew's) stops setup-toolchain.
 uv_version: "0.13.10"
 # SHA-256 of that version's installer (one script for every platform); toolchain-update
 # writes it with uv_version. By hand: curl -LsSf https://astral.sh/uv/<version>/install.sh | shasum -a 256

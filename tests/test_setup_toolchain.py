@@ -89,3 +89,57 @@ def test_bash_prefers_bash_profile(run_toolchain):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (run_toolchain.home / ".bash_profile").read_text() == "# distro default\n" + PATH_LINES
     assert not (run_toolchain.home / ".profile").exists()
+
+
+def test_keeps_its_own_uv_at_the_pin(run_toolchain):
+    result = run_toolchain(uv="own")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_toolchain.curl == [] and run_toolchain.installer == []
+
+
+def test_installs_uv_when_missing(run_toolchain):
+    result = run_toolchain(uv="missing")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_toolchain.curl == [f"https://astral.sh/uv/{run_toolchain.uv_version}/install.sh"]
+    assert run_toolchain.installer == ["UV_NO_MODIFY_PATH=1"]
+    assert re.search(rf"^✓ uv +{re.escape(run_toolchain.uv_version)} +~/\.local/bin/uv$", result.stdout, re.MULTILINE)
+
+
+def test_moves_its_own_uv_to_the_pin(run_toolchain):
+    result = run_toolchain(uv="old")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_toolchain.installer == ["UV_NO_MODIFY_PATH=1"]
+    assert not any(line.startswith("self update") for line in run_toolchain.uv)
+    assert re.search(rf"^✓ uv +{re.escape(run_toolchain.uv_version)} +~/\.local/bin/uv$", result.stdout, re.MULTILINE)
+
+
+def test_refuses_an_installer_with_another_checksum(run_toolchain):
+    versions = run_toolchain.checkout / "versions.yml"
+    wrong = "0" * 64
+    versions.write_text(versions.read_text().replace(run_toolchain.installer_sha256, wrong))
+    result = run_toolchain(uv="missing")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert run_toolchain.installer_sha256 in result.stderr and wrong in result.stderr
+    assert "uv_installer_sha256" in result.stderr
+    assert run_toolchain.installer == [] and not run_toolchain.own_uv.exists()
+
+
+def test_stops_at_a_uv_elsewhere(run_toolchain):
+    result = run_toolchain(uv="elsewhere")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert str(run_toolchain.home.parent / "elsewhere/uv") in result.stderr
+    assert "remove it (brew uninstall uv, or your package manager), then run setup-toolchain again" in result.stderr
+    assert run_toolchain.curl == [] and run_toolchain.installer == [] and not run_toolchain.own_uv.exists()
+
+
+def test_stops_at_a_shadowed_uv_elsewhere(run_toolchain):
+    result = run_toolchain(uv="shadowed")   # the user's own login shell may put it first
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert str(run_toolchain.home.parent / "elsewhere/uv") in result.stderr
+    assert "remove it (brew uninstall uv, or your package manager), then run setup-toolchain again" in result.stderr
+    assert run_toolchain.curl == [] and run_toolchain.installer == [] and run_toolchain.uv == []
+
+
+def test_own_uv_twice_on_path_is_not_another(run_toolchain):
+    result = run_toolchain(uv="own", local_bin_on_path=True)
+    assert result.returncode == 0, result.stdout + result.stderr
