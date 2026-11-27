@@ -7,10 +7,10 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-    "packaging==26.3",   # bin/toolchain-outdated: versions and requirements as PyPI has them
+    "packaging==26.4",   # bin/toolchain-outdated: versions and requirements as PyPI has them
     "pytest==9.2.0",
     "rich==15.0.0",   # bin/toolchain-outdated: the report's tables and colors
-    "ruff==0.17.5",
+    "ruff==0.17.6",
 ]
 
 [tool.uv]
