@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it
             if b.note:
-                out.print(Text.assemble("  ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
+                out.print(Text.assemble((f"{b.name}: ", "dim"), (b.note, "dim italic")))
         out.print()
 
     if progress is None and out.is_terminal:
