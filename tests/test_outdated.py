@@ -106,9 +106,9 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "python: the latest this uv can install",
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
         str(repo / "pyproject.toml"),   # one section only: no section name
-        header,
-        "ruff Python package 0.1.0 0.2.0 7 days",
-        "pytest Python package 9.0.0 9.0.1 1 day",
+        "Pin Pinned Latest Waiting",   # pyproject.toml: all Python packages, no Kind
+        "ruff 0.1.0 0.2.0 7 days",
+        "pytest 9.0.0 9.0.1 1 day",
     ]
     assert lines(out)[-1] == "7 pins checked, 6 behind"   # the summary comes last
 
@@ -154,7 +154,7 @@ def test_only_the_note_wraps_in_a_narrow_terminal(repo, capsys, monkeypatch):
     table = lines(out.split("To paste")[0])
     assert "Pin Kind Pinned Latest Waiting" in table
     assert "uv astral.sh installer 1.0.0 1.1.0 13 days" in table
-    assert "ruff Python package 0.1.0 0.2.0 7 days" in table
+    assert "ruff 0.1.0 0.2.0 7 days" in table
     assert max(len(line) for line in out.split("To paste")[0].splitlines()) <= 80   # the paste lines stay whole
 
 

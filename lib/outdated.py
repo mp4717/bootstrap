@@ -39,7 +39,8 @@ Run = Callable[[list[str]], str]
 Release = tuple[Version, datetime | None, str]   # version, when it came out, its name there (tag, version text)
 Steps = Callable[["Checker"], None]
 
-# The report's columns: each table fits them to its own content. A pin's note goes below the table.
+# The report's columns: each table fits them to its own content; Kind only where the pins have one (not
+# in a pyproject.toml's tables: all Python packages). A pin's note goes below the table.
 COLUMNS = ("Pin", "Kind", "Pinned", "Latest", "Waiting")
 
 # What a pin is, as the report says it: where its releases come from
@@ -55,7 +56,7 @@ VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: che
 class Pin:
     group: str
     name: str
-    kind: str    # PACKAGE, RELEASE, PYTHON_ITSELF or UV_INSTALLER
+    kind: str    # PACKAGE, RELEASE, PYTHON_ITSELF or UV_INSTALLER; "" in a pyproject.toml (all Python packages)
     pinned: str
     latest: str = ""   # the newest release (within what is allowed), even if it is the pinned one
     behind: bool = False
@@ -182,7 +183,7 @@ class Checker:
         def lookup() -> None:
             releases, _ = pypi(req.name, self.fetch)
             specs = list(req.specifier)
-            pin = Pin(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="))
+            pin = Pin(group, req.name, "", str(req.specifier).removeprefix("=="))
             if len(specs) == 1 and specs[0].operator == "==" and "*" not in specs[0].version:
                 found = newer(releases, specs[0].version)
             else:
@@ -295,13 +296,14 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         # the heading (the group: <file's path>[ · <section>]) on its own line: a Table title wraps to the table's width
         out.print(Text(group))
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
+        kinds = any(b.kind for b in members)
         for header in COLUMNS:
-            t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
+            if header != "Kind" or kinds:
+                t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
         for b in members:
             # Pinned's color says it: green up to date, yellow behind
-            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned, style="yellow" if b.behind else "green"),
-                      Text(b.latest),
-                      wait_cell(b))
+            t.add_row(Text(b.name, style="bold"), *([Text(b.kind, style="dim")] if kinds else []),
+                      Text(b.pinned, style="yellow" if b.behind else "green"), Text(b.latest), wait_cell(b))
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if b.note:
