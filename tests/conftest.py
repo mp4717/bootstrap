@@ -49,13 +49,14 @@ def run_toolchain(tmp_path):
     binaries.mkdir(parents=True)
     own_uv = binaries / "uv"
 
-    # The pinned uv installer (POSIX sh, as setup-toolchain runs it): logs that it ran, writes ~/.local/bin/uv
+    # The pinned uv installer (POSIX sh, as setup-toolchain runs it): logs that it ran, writes uv where it is told
     installer = tmp_path / "install.sh"
     installer.write_text('#!/bin/sh\n'
                          'echo "UV_NO_MODIFY_PATH=$UV_NO_MODIFY_PATH" >> "$TOOLCHAIN_TEST_INSTALLER_LOG"\n'
-                         'mkdir -p "$HOME/.local/bin"\n'
-                         f"cat > \"$HOME/.local/bin/uv\" <<'EOF'\n{fake_uv(pin('uv_version'))}EOF\n"
-                         'chmod 755 "$HOME/.local/bin/uv"\n')
+                         'dir="${UV_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"\n'   # where the real one installs
+                         'mkdir -p "$dir"\n'
+                         f"cat > \"$dir/uv\" <<'EOF'\n{fake_uv(pin('uv_version'))}EOF\n"
+                         'chmod 755 "$dir/uv"\n')
     installer_sha256 = hashlib.sha256(installer.read_bytes()).hexdigest()
     versions = re.sub(r'^uv_installer_sha256: "[^"]*"', f'uv_installer_sha256: "{installer_sha256}"', versions,
                       flags=re.MULTILINE)
@@ -87,9 +88,10 @@ def run_toolchain(tmp_path):
     curl_log = tmp_path / "curl.log"
     installer_log = tmp_path / "installer.log"
 
-    def run(found=True, shell=None, uv="own", local_bin_on_path=False):
+    def run(found=True, shell=None, uv="own", local_bin_on_path=False, extra_env=None):
         """uv: own (~/.local/bin/uv at the pin), missing, old (another version there), elsewhere (in another folder
-        on PATH, none of its own), shadowed (elsewhere too, after its own). local_bin_on_path: inherited PATH has it."""
+        on PATH, none of its own), shadowed (elsewhere too, after its own). local_bin_on_path: inherited PATH has it.
+        extra_env: more of the user's environment."""
         for log in (uv_log, curl_log, installer_log):
             log.unlink(missing_ok=True)
         own_uv.unlink(missing_ok=True)
@@ -118,6 +120,7 @@ def run_toolchain(tmp_path):
             "TOOLCHAIN_TEST_INSTALLER_LOG": str(installer_log),
             "TOOLCHAIN_TEST_CURL_LOG": str(curl_log),
             "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
+            **(extra_env or {}),
         }
         result = subprocess.run(["/bin/bash", str(checkout / "bin/setup-toolchain")], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, check=False)

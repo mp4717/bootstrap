@@ -143,3 +143,10 @@ def test_stops_at_a_shadowed_uv_elsewhere(run_toolchain):
 def test_own_uv_twice_on_path_is_not_another(run_toolchain):
     result = run_toolchain(uv="own", local_bin_on_path=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_installs_uv_in_its_own_folder_whatever_the_environment_says(run_toolchain):
+    other = run_toolchain.home / "other-bin"
+    result = run_toolchain(uv="missing", extra_env={"XDG_BIN_HOME": str(other), "UV_INSTALL_DIR": str(other)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_toolchain.own_uv.exists() and not other.exists()

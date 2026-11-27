@@ -67,8 +67,8 @@ if [[ ${#others[@]} -gt 0 ]]; then
   exit 1
 fi
 # Missing or at another version (up or down): the pinned installer, checked, installs it there or replaces it. Not
-# uv self update, which fetches an installer without the pinned checksum. The installer must not edit shell files:
-# step 5 puts ~/.local/bin on PATH.
+# uv self update, which fetches an installer without the pinned checksum. The installer writes ~/.local/bin/uv whatever
+# the environment says (XDG_BIN_HOME, UV_INSTALL_DIR) and must not edit shell files: step 5 puts ~/.local/bin on PATH.
 have_uv="$("$own_uv" --version 2>/dev/null | awk '{print $2}' || true)"   # "uv 0.13.10 (…)"
 if [[ "$have_uv" != "$UV_VERSION" ]]; then
   say "Installing uv $UV_VERSION"
@@ -83,7 +83,7 @@ if [[ "$have_uv" != "$UV_VERSION" ]]; then
     echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (uv_installer_sha256 in $versions)" >&2
     exit 1
   }
-  env UV_NO_MODIFY_PATH=1 sh "$installer"
+  env UV_INSTALL_DIR="$(dirname "$own_uv")" UV_NO_MODIFY_PATH=1 sh "$installer"
   have_uv="$("$own_uv" --version 2>/dev/null | awk '{print $2}' || true)"
   [[ "$have_uv" == "$UV_VERSION" ]] || { echo "The uv installer did not put uv $UV_VERSION at $own_uv" >&2; exit 1; }
 fi
