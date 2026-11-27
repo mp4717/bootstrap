@@ -110,7 +110,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
     ]
-    assert lines(out)[-1] == "7 pins checked, 6 behind"   # the summary comes last
+    assert "7 pins checked, 6 behind" in lines(out)
 
 
 @pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),
@@ -139,7 +139,21 @@ def test_without_update_nothing_is_written(repo, capsys):
     _, out, _ = run(repo, capsys)
     assert (repo / "versions.yml").read_text() == before
     assert "To paste" not in out
-    assert "toolchain-outdated --update writes the 4 newer versions into" in " ".join(out.split())
+
+
+
+def test_ends_with_how_to_update_each_file_that_is_behind(repo, capsys):
+    _, out, _ = run(repo, capsys)
+    end = lines(out)[lines(out).index("7 pins checked, 6 behind"):]
+    assert end == ["7 pins checked, 6 behind", "To update:",
+                   "versions.yml toolchain-outdated --update",
+                   f"pyproject.toml change the version, then: uv lock --project {repo}"]
+
+
+def test_after_update_only_what_is_still_behind_is_hinted(repo, capsys):
+    _, out, _ = run(repo, capsys, "--update")
+    assert lines(out)[-1] == f"pyproject.toml change the version, then: uv lock --project {repo}"
+    assert "versions.yml toolchain-outdated --update" not in lines(out)
 
 
 def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):

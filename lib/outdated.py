@@ -156,6 +156,7 @@ class Checker:
         self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
         self.updates: dict[Path, list[tuple[str, str, str]]] = {}   # file -> (entry, new value, what it says: "uv 1.1.0" or "")
+        self.how: dict[Path, str] = {}   # file -> how to update it: hinted at the end when a pin of it is behind
         self.unchecked: list[str] = []
         self.failed: list[str] = []
         self.checked = 0
@@ -183,6 +184,9 @@ class Checker:
             members.sort(key=lambda b: order.index(b.where))
         self.pins += members
         self.done(group, members)
+
+    def howto(self, path: Path, how: str) -> None:
+        self.how[path] = how
 
     def update(self, path: Path, entry: str, value: str, said: str = "") -> None:
         """A new value --update writes into the versions.yml at `path`; `said` names it in the report ("" for a checksum)."""
@@ -216,6 +220,7 @@ class Checker:
     def pyproject(self, path: Path) -> None:
         """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
         name), build-system. The heading is the file's path, with the section when the file has more than one."""
+        self.howto(path, f"change the version, then: uv lock --project {path.parent}")
         project = tomllib.loads(path.read_text())
         sections = {"dependencies": project.get("project", {}).get("dependencies", []),
                     **project.get("dependency-groups", {}),
@@ -238,6 +243,7 @@ def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
         setup = str(repo / "versions.yml")   # the group's heading: the file's full path
+        c.howto(repo / "versions.yml", "toolchain-outdated --update")
         ansible_requires: list[str] = []
         ansible_latest = ""
 
@@ -347,16 +353,25 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for line in c.unchecked:
             out.print(Text(f"  {line}"), soft_wrap=True)
         out.print()
-    for path, changes in c.updates.items():
-        said = [s for _, _, s in changes if s]
-        if not args.update:
-            out.print(Text(f"{prog} --update writes the {len(said)} newer versions into {path}", style="bold"), soft_wrap=True)
-        elif not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
+    updated: set[Path] = set()
+    if args.update and not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
+        for path, changes in c.updates.items():
             set_pins(path, {entry: value for entry, value, _ in changes})
-            out.print(Text(f"Updated {path}: {', '.join(said)}", style="bold green"), soft_wrap=True)
-        out.print()
+            updated.add(path)
+            out.print(Text(f"Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="bold green"), soft_wrap=True)
+            out.print()
     out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",
                             (f"{len(c.behind)} behind", "bold yellow" if c.behind else "bold green")))
+    # How to update each file with a pin behind (a group is the file's path, with " · section" for a part of it)
+    hints = [(path, how) for path, how in c.how.items() if path not in updated
+             and any(p.group == str(path) or p.group.startswith(f"{path} · ") for p in c.behind)]
+    if hints:
+        grid = Table.grid(padding=(0, 3))
+        for path, how in hints:
+            grid.add_row(Text(path.name), Text(how, style="bold"))   # the file's name: its full path heads its table
+        out.print()
+        out.print(Text("To update:", style="bold"))
+        out.print(grid)
     if c.failed:
         err.print(Text("Could not be checked:", style="bold red"))
         for line in c.failed:
