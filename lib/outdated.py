@@ -311,9 +311,11 @@ def toolchain_steps(repo: Path) -> Steps:
 
 def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch = http_fetch, run: Run = run_command,
          now: datetime | None = None, progress: Callable[[str], None] | None = None, *,
-         prog: str = "toolchain-outdated", steps: Steps | None = None, source: str = "lib/outdated.py") -> int:
+         prog: str = "toolchain-outdated", update_prog: str = "toolchain-update", steps: Steps | None = None,
+         source: str = "lib/outdated.py") -> int:
     """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, how to update.
-    prog/steps/source: another repo's command, its pins (Checker calls), and the file to teach about new pins."""
+    prog/update_prog/steps/source: another repo's report command, the command that writes its pins (it passes
+    --update), its pins (Checker calls), and the file to teach about new pins."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
     parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml")
     args = parser.parse_args(argv)
@@ -381,7 +383,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                 set_pins(path, {entry: value for entry, value, _ in changes})
             out.print(Text(f" Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="green"), soft_wrap=True)
     elif c.updates and not args.update:   # one line for every file it writes; one space: in line with the tables
-        out.print(Text.assemble(" ", ("To update: ", "dim"), f"{prog} --update"))
+        out.print(Text.assemble(" ", ("To update: ", "dim"), update_prog))
     if c.failed:
         err.print(Text("Could not be checked:", style="bold red"))
         for line in c.failed:

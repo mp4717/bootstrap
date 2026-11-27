@@ -92,7 +92,7 @@ def lines(text):
 
 def test_needs_no_other_repo(repo, capsys):
     code, out, _ = run(repo, capsys)
-    assert code == 0 and "To update: toolchain-outdated --update" in lines(out)
+    assert code == 0 and "To update: toolchain-update" in lines(out)
     assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
 
 
@@ -116,7 +116,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
     ]
-    assert lines(out)[-1] == "To update: toolchain-outdated --update"   # one line at the end, for every file; no summary
+    assert lines(out)[-1] == "To update: toolchain-update"   # one line at the end, for every file; no summary
 
 
 @pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),

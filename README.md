@@ -24,7 +24,7 @@ here instead of pinning them again.
 ## Changing a pin
 
 `bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`) and which are behind
-their latest release. `bin/toolchain-outdated --update` writes the newer versions: into `versions.yml`,
+their latest release. `bin/toolchain-update` writes the newer versions: into `versions.yml`,
 with uv's installer checksum (one script for every platform), and into `pyproject.toml`, then runs
 `uv lock`. It writes nothing if a lookup failed. Check with `git diff`, run `bin/setup-toolchain` and
 `bin/toolchain-test`, commit, then run `bin/setup-toolchain` on the other machines.
@@ -35,5 +35,6 @@ with uv's installer checksum (one script for every platform), and into `pyprojec
 bin/toolchain-test    # the tests (fake uv and shells; nothing is downloaded)
 bin/toolchain-lint    # ruff
 bin/toolchain-outdated   # pins behind their latest release; lib/outdated.py, also used by repos that build on this
+bin/toolchain-update     # writes the newer versions into versions.yml and pyproject.toml
 git config core.hooksPath githooks   # both before every commit
 ```
