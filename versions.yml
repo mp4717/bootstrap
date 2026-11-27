@@ -12,10 +12,10 @@ bootstrap_uv: "0.13.8"
 # uv download of its version and checks what it fetches (with sha256sum; without it, it skips the check).
 bootstrap_uv_installer_sha256: "4d8fa56e00f16b66feecacbd943773c61d61ab768b13856de350d86fd8740e2f"
 
+# Python: python / python3 for the user and Ansible's, uv-managed (downloaded if missing)
+python_version: "3.13.18"
+
 # Ansible itself, installed by setup-toolchain with uv
 bootstrap_ansible: "14.6.0"
 bootstrap_ansible_core: "2.21.6"     # what runs playbooks
 bootstrap_ansible_lint: "26.11.0"     # same environment, so it checks against this ansible-core
-
-# Python: python / python3 for the user and Ansible's, uv-managed (downloaded if missing)
-python_version: "3.13.18"

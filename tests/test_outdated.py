@@ -35,10 +35,10 @@ def repo(tmp_path):
         "versions.yml": f'''# Pinned versions
 bootstrap_uv: "1.0.0"
 bootstrap_uv_installer_sha256: "{"a" * 64}"
+python_version: "3.13.1"
 bootstrap_ansible: "13.0.0"
 bootstrap_ansible_core: "2.20.0"     # what runs playbooks
 bootstrap_ansible_lint: "26.1.0"
-python_version: "3.13.1"
 new_tool: "4.5.6"
 ''',
         "pyproject.toml": '''[project]
@@ -97,14 +97,14 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "Installed by setup-toolchain · versions.yml",
         header,
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
+        "python Python, via uv 3.13.1 3.13.4 ?",
         "ansible Python package 13.0.0 14.0.0 105 days",
         # not 2.22.0, the latest of all, nor 2.20.5: the one the latest ansible is built for
         "ansible-core Python package 2.20.0 2.21.3 40 days",
         "ansible-lint Python package 26.1.0 26.1.0",   # every pin is listed; Pinned's color says whether it is behind
-        "python Python, via uv 3.13.1 3.13.4 ?",
         # the notes, below the table: they don't widen it
-        "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
         "python: the latest this uv can install",
+        "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
         "Development tools · pyproject.toml",
         header,
         "ruff Python package 0.1.0 0.2.0 7 days",
@@ -169,7 +169,7 @@ def test_a_listing_that_cant_be_read_fails_but_the_rest_is_still_shown(repo, cap
 def test_shows_each_lookup_while_it_runs(repo, capsys):
     shown = []
     outdated.main([], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW, progress=shown.append)
-    names = ["ansible", "uv", "ansible-core", "ansible-lint", "python", "ruff", "pytest"]
+    names = ["uv", "python", "ansible", "ansible-core", "ansible-lint", "ruff", "pytest"]   # as in versions.yml
     assert [shown.index(name) for name in names] == sorted(shown.index(name) for name in names)
 
 

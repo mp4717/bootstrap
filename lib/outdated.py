@@ -246,12 +246,15 @@ def toolchain_steps(repo: Path) -> Steps:
                 pin.latest, pin.behind = str(max(versions)), max(versions) > Version(tools[PYTHON])
             c.add(pin)
 
-        for entry in ("bootstrap_ansible", *(e for e in PYPI if e != "bootstrap_ansible")):   # ansible before ansible-core
-            if entry in tools:
-                c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
+        # uv, the Python it installs, then Ansible on that Python (ansible before ansible-core: its requirement)
+        if "bootstrap_uv" in tools:
+            c.look("bootstrap_uv", "uv", lambda: versions_pypi("bootstrap_uv", "uv"))
         if PYTHON in tools:
             c.look(PYTHON, "python", versions_python)
-        c.finish(SETUP, order=list(tools))   # in the order of the file, not of the lookups
+        for entry in ("bootstrap_ansible", "bootstrap_ansible_core", "bootstrap_ansible_lint"):
+            if entry in tools:
+                c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
+        c.finish(SETUP, order=list(tools))   # in the order of the file
         c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
         for reqs in c.pyproject_groups(repo / "pyproject.toml").values():
             for text in reqs:
