@@ -1,4 +1,8 @@
 import re
+import subprocess
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
 
 PATH_LINES = ('# Added by setup-toolchain: uv, Python and the tools they install live here\n'
               'export PATH="$HOME/.local/bin:$PATH"\n')
@@ -150,3 +154,37 @@ def test_installs_uv_in_its_own_folder_whatever_the_environment_says(run_toolcha
     result = run_toolchain(uv="missing", extra_env={"XDG_BIN_HOME": str(other), "UV_INSTALL_DIR": str(other)})
     assert result.returncode == 0, result.stdout + result.stderr
     assert run_toolchain.own_uv.exists() and not other.exists()
+
+
+def test_linux_installs_curl_and_secret_tool_with_apt(run_toolchain):
+    result = run_toolchain(system="Linux", package_managers=("apt-get",), curl=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "apt-get install -y curl" in run_toolchain.packages
+    assert "apt-get install -y libsecret-tools" in run_toolchain.packages
+
+
+def test_linux_installs_with_dnf(run_toolchain):
+    result = run_toolchain(system="Linux", package_managers=("dnf",), curl=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "dnf install -y curl" in run_toolchain.packages
+    assert "dnf install -y libsecret" in run_toolchain.packages
+
+
+def test_linux_without_apt_or_dnf_says_to_install_by_hand(run_toolchain):
+    result = run_toolchain(system="Linux", package_managers=(), curl=False)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "No apt-get or dnf found; install curl by hand." in result.stderr
+
+
+def test_other_login_shell_gets_the_line_printed(run_toolchain):
+    result = run_toolchain(found=False, shell=run_toolchain.fish)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Add this line to your login shell\'s profile: export PATH="$HOME/.local/bin:$PATH"' in result.stdout
+    assert not (run_toolchain.home / ".profile").exists() and not (run_toolchain.home / ".zprofile").exists()
+
+
+def test_pin_needs_a_file():
+    result = subprocess.run(["bash", "-c", f'source "{REPO}/lib/pins.sh"; pin uv_version'], capture_output=True, text=True,
+                            check=False)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "Usage: pin <name> <file>" in result.stderr

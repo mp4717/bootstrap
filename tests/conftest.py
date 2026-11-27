@@ -64,14 +64,17 @@ def run_toolchain(tmp_path):
 
     fakes = tmp_path / "fakes"   # first on PATH, ahead of the host tools
     fakes.mkdir()
+    fakes_available = {}
     for name, script in {
-        "uname": 'echo Darwin',
+        "uname": 'echo "$TOOLCHAIN_TEST_SYSTEM"',
         "curl": ('[[ "$1 $2 $#" == "-LsSf -o 4" ]] || exit 9\n'
                  'cat "$TOOLCHAIN_TEST_INSTALLER" > "$3"\necho "$4" >> "$TOOLCHAIN_TEST_CURL_LOG"'),
+        # Package managers: only logged, never installing; sudo runs its arguments
+        "apt-get": 'echo "apt-get $*" >> "$TOOLCHAIN_TEST_PACKAGE_LOG"',
+        "dnf": 'echo "dnf $*" >> "$TOOLCHAIN_TEST_PACKAGE_LOG"',
+        "sudo": 'exec "$@"',
     }.items():
-        path = fakes / name
-        path.write_text("#!/bin/bash\n" + script + "\n")
-        path.chmod(0o755)
+        fakes_available[name] = script
     host = tmp_path / "host"
     host.mkdir()
     for name in HOST_TOOLS:
@@ -84,16 +87,28 @@ def run_toolchain(tmp_path):
     login_shell.parent.mkdir()
     login_shell.write_text('#!/bin/bash\n[[ -e "$HOME/.found" ]]\n')   # runs with a clean environment
     login_shell.chmod(0o755)
+    fish = tmp_path / "shells" / "fish"   # a login shell setup-toolchain has no profile file for: its check fails
+    fish.write_text("#!/bin/bash\nexit 1\n")
+    fish.chmod(0o755)
+    package_log = tmp_path / "packages.log"
     uv_log = tmp_path / "uv.log"
     curl_log = tmp_path / "curl.log"
     installer_log = tmp_path / "installer.log"
 
-    def run(found=True, shell=None, uv="own", local_bin_on_path=False, extra_env=None):
+    def run(found=True, shell=None, uv="own", local_bin_on_path=False, extra_env=None, system="Darwin",
+            package_managers=("apt-get", "dnf"), curl=True):
         """uv: own (~/.local/bin/uv at the pin), missing, old (another version there), elsewhere (in another folder
         on PATH, none of its own), shadowed (elsewhere too, after its own). local_bin_on_path: inherited PATH has it.
-        extra_env: more of the user's environment."""
-        for log in (uv_log, curl_log, installer_log):
+        extra_env: more of the user's environment. system: what uname says. package_managers: the fake ones present
+        (apt-get, dnf). curl: whether the sandbox has one."""
+        for log in (uv_log, curl_log, installer_log, package_log):
             log.unlink(missing_ok=True)
+        for name, script in fakes_available.items():
+            path = fakes / name
+            path.unlink(missing_ok=True)
+            if name in ("uname", "sudo") or (name == "curl" and curl) or name in package_managers:
+                path.write_text("#!/bin/bash\n" + script + "\n")
+                path.chmod(0o755)
         own_uv.unlink(missing_ok=True)
         (elsewhere / "uv").unlink(missing_ok=True)
         if uv in ("own", "old", "shadowed"):
@@ -114,6 +129,8 @@ def run_toolchain(tmp_path):
             "TMPDIR": str(tmp_path),
             "USER": "someone",
             "SHELL": str(shell or login_shell),
+            "TOOLCHAIN_TEST_SYSTEM": system,
+            "TOOLCHAIN_TEST_PACKAGE_LOG": str(package_log),
             "TOOLCHAIN_TEST_TOOLS": str(tools),
             "TOOLCHAIN_TEST_UV_LOG": str(uv_log),
             "TOOLCHAIN_TEST_INSTALLER": str(installer),
@@ -124,11 +141,12 @@ def run_toolchain(tmp_path):
         }
         result = subprocess.run(["/bin/bash", str(checkout / "bin/setup-toolchain")], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, check=False)
-        run.uv, run.curl, run.installer = (log.read_text().splitlines() if log.exists() else []
-                                           for log in (uv_log, curl_log, installer_log))
+        run.uv, run.curl, run.installer, run.packages = (log.read_text().splitlines() if log.exists() else []
+                                                         for log in (uv_log, curl_log, installer_log, package_log))
         return result
 
     run.home = home
+    run.fish = fish
     run.own_uv = own_uv
     run.installer_sha256 = installer_sha256
     run.tools = tools

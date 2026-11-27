@@ -43,10 +43,12 @@ keyring() {   # keyring <account>: print its stored password (a function: bash 3
 lookup() {   # lookup <id>
   local id="$1" pw
   # an empty entry counts as missing: the caller then offers --store again
-  pw="$(keyring "$id")" && [[ -n "$pw" ]] && printf '%s\n' "$pw" || {
+  if pw="$(keyring "$id")" && [[ -n "$pw" ]]; then
+    printf '%s\n' "$pw"
+  else
     echo "No vault password for '$id' in the keyring ('$service'); store it with the repo's vault-pass-client --store $id" >&2
     return 1
-  }
+  fi
 }
 
 case "$2" in

@@ -15,10 +15,10 @@ cd "$repo"
 versions=versions.yml
 # shellcheck source=../lib/pins.sh
 source "$repo/lib/pins.sh"
-UV_VERSION="$(pin uv_version)"
-UV_INSTALLER_SHA256="$(pin uv_installer_sha256)"
-ANSIBLE_CORE_VERSION="$(pin ansible_core_version)"
-PYTHON_VERSION="$(pin python_version)"
+UV_VERSION="$(pin uv_version "$repo/versions.yml")"
+UV_INSTALLER_SHA256="$(pin uv_installer_sha256 "$repo/versions.yml")"
+ANSIBLE_CORE_VERSION="$(pin ansible_core_version "$repo/versions.yml")"
+PYTHON_VERSION="$(pin python_version "$repo/versions.yml")"
 export PATH="$HOME/.local/bin:$PATH"
 os="$(uname -s)"
 login_user="${USER:-$(id -un)}"   # unset in some su / non-login shells
@@ -123,14 +123,17 @@ shell="${SHELL:-/bin/bash}"
 # shellcheck disable=SC2016   # $PATH and $HOME are the login shell's, expanded there
 if ! env -i HOME="$HOME" USER="$login_user" LOGNAME="$login_user" SHELL="$shell" PATH=/usr/bin:/bin \
      "$shell" -lc 'case ":$PATH:" in *":$HOME/.local/bin:"*) exit 0 ;; *) exit 1 ;; esac' >/dev/null 2>&1; then
+  profile_file=''
   case "$(basename "$shell")" in
     zsh)  profile_file="$HOME/.zprofile" ;;
     bash) if [[ -f "$HOME/.bash_profile" ]]; then profile_file="$HOME/.bash_profile"   # bash -l then skips ~/.profile
           else profile_file="$HOME/.profile"; fi ;;
-    *)    profile_file="$HOME/.profile" ;;
+    *)    # a shell whose profile file this script doesn't know (fish, say): the user adds the line
+          # shellcheck disable=SC2016   # $HOME and $PATH are for the login shell
+          echo 'Add this line to your login shell'"'"'s profile: export PATH="$HOME/.local/bin:$PATH"' ;;
   esac
   marker="# Added by setup-toolchain: uv, Python and the tools they install live here"
-  if ! grep -qxF "$marker" "$profile_file" 2>/dev/null; then
+  if [[ -n "$profile_file" ]] && ! grep -qxF "$marker" "$profile_file" 2>/dev/null; then
     say "Adding ~/.local/bin to PATH in $(tilde "$profile_file") (open a new terminal for it)"
     printf '%s\n%s\n' "$marker" 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile_file"
   fi
