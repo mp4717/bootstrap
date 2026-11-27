@@ -293,8 +293,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         if not members:
             return
         # the heading (the group: In <file>[ · <section>]) on its own line: a Table title wraps to the table's width
-        file, dot, section = group.partition(" · ")
-        out.print(Text.assemble((file, "bold magenta"), (dot + section, "dim")))
+        out.print(Text(group))
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
             t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
