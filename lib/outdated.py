@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
             return
         title, _, where = group.partition(" (")
         t = Table(title=Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")), title_justify="left",
-                  box=box.SIMPLE_HEAD, show_edge=False, header_style="dim", pad_edge=False)
+                  box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
             t.add_column(header, no_wrap=True)
         for b in members:
