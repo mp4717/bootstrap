@@ -105,10 +105,12 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         # the notes, below the table: they don't widen it
         "python: the latest this uv can install",
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
+        "To update: toolchain-outdated --update",   # under a table with a pin behind
         str(repo / "pyproject.toml"),   # one section only: no section name
         "Pin Pinned Latest Waiting",   # pyproject.toml: all Python packages, no Kind
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
+        f"To update: change the version, then: uv lock --project {repo}",
     ]
     assert "7 pins checked, 6 behind" in lines(out)
 
@@ -142,18 +144,11 @@ def test_without_update_nothing_is_written(repo, capsys):
 
 
 
-def test_ends_with_how_to_update_each_file_that_is_behind(repo, capsys):
-    _, out, _ = run(repo, capsys)
-    end = lines(out)[lines(out).index("7 pins checked, 6 behind"):]
-    assert end == ["7 pins checked, 6 behind", "To update:",
-                   "versions.yml toolchain-outdated --update",
-                   f"pyproject.toml change the version, then: uv lock --project {repo}"]
-
-
-def test_after_update_only_what_is_still_behind_is_hinted(repo, capsys):
+def test_with_update_versions_yml_says_no_more_how_to_update(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
-    assert lines(out)[-1] == f"pyproject.toml change the version, then: uv lock --project {repo}"
-    assert "versions.yml toolchain-outdated --update" not in lines(out)
+    assert "To update: toolchain-outdated --update" not in lines(out)   # done: it says what it updated
+    assert f"To update: change the version, then: uv lock --project {repo}" in lines(out)
+    assert lines(out)[-1] == "7 pins checked, 6 behind"   # nothing after the summary
 
 
 def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):

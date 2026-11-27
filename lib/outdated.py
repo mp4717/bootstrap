@@ -156,7 +156,7 @@ class Checker:
         self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
         self.updates: dict[Path, list[tuple[str, str, str]]] = {}   # file -> (entry, new value, what it says: "uv 1.1.0" or "")
-        self.how: dict[Path, str] = {}   # file -> how to update it: hinted at the end when a pin of it is behind
+        self.how: dict[Path, str] = {}   # file -> how to update it: said under each of its tables with a pin behind
         self.unchecked: list[str] = []
         self.failed: list[str] = []
         self.checked = 0
@@ -187,6 +187,10 @@ class Checker:
 
     def howto(self, path: Path, how: str) -> None:
         self.how[path] = how
+
+    def file_of(self, group: str) -> Path | None:
+        """The file a group is from: the group is its path, with " · section" for a part of it."""
+        return next((path for path in self.how if group == str(path) or group.startswith(f"{path} · ")), None)
 
     def update(self, path: Path, entry: str, value: str, said: str = "") -> None:
         """A new value --update writes into the versions.yml at `path`; `said` names it in the report ("" for a checksum)."""
@@ -334,6 +338,9 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for b in members:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if b.note:
                 out.print(Text.assemble(" ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
+        path = c.file_of(group)
+        if path and any(b.behind for b in members) and not (args.update and path in c.updates):   # --update: done below
+            out.print(Text.assemble(" ", ("To update: ", "dim"), (c.how[path], "bold")))
         out.print()
 
     if progress is None and out.is_terminal:
@@ -353,25 +360,13 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for line in c.unchecked:
             out.print(Text(f"  {line}"), soft_wrap=True)
         out.print()
-    updated: set[Path] = set()
     if args.update and not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
         for path, changes in c.updates.items():
             set_pins(path, {entry: value for entry, value, _ in changes})
-            updated.add(path)
             out.print(Text(f"Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="bold green"), soft_wrap=True)
             out.print()
     out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",
                             (f"{len(c.behind)} behind", "bold yellow" if c.behind else "bold green")))
-    # How to update each file with a pin behind (a group is the file's path, with " · section" for a part of it)
-    hints = [(path, how) for path, how in c.how.items() if path not in updated
-             and any(p.group == str(path) or p.group.startswith(f"{path} · ") for p in c.behind)]
-    if hints:
-        grid = Table.grid(padding=(0, 3))
-        for path, how in hints:
-            grid.add_row(Text(path.name), Text(how, style="bold"))   # the file's name: its full path heads its table
-        out.print()
-        out.print(Text("To update:", style="bold"))
-        out.print(grid)
     if c.failed:
         err.print(Text("Could not be checked:", style="bold red"))
         for line in c.failed:
