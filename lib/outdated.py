@@ -7,9 +7,11 @@ Run by bin/toolchain-outdated for this repo's pins:
 
 Other repos that build on the toolchain import this module for their own pins: Checker looks them
 up, main() prints the report. Pre-releases and yanked releases don't count. "Waiting" is the time
-since the first release newer than the pin came out. Changes nothing: for a pin that comes with
-checksums it prints the new ones to paste. An entry of versions.yml that looks like a version and
-isn't checked is reported as not checked, so a new pin can't be forgotten.
+since the first release newer than the pin came out. Changes nothing, except with --update: then
+it writes what Checker.update() recorded (here: the newer versions and uv's installer checksum)
+into versions.yml. Lines a repo records with Checker.paste are printed to paste by hand. An entry
+of versions.yml that looks like a version and isn't checked is reported as not checked, so a new
+pin can't be forgotten.
 """
 
 import argparse
