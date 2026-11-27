@@ -196,23 +196,22 @@ class Checker:
 
         self.look(text, req.name, lookup)
 
-    def pyproject(self, path: Path, label: str) -> None:
+    def pyproject(self, path: Path) -> None:
         """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
-        name), build-system. The heading names the file, and the section when the file has more than one."""
+        name), build-system. The heading is the file's path, with the section when the file has more than one."""
         project = tomllib.loads(path.read_text())
         sections = {"dependencies": project.get("project", {}).get("dependencies", []),
                     **project.get("dependency-groups", {}),
                     "build-system": project.get("build-system", {}).get("requires", [])}
         sections = {name: reqs for name, reqs in sections.items() if reqs}
         for name, reqs in sections.items():
-            group = f"In {label} · {name}" if len(sections) > 1 else f"In {label}"
+            group = f"{path} · {name}" if len(sections) > 1 else str(path)
             for text in reqs:
                 self.requirement(group, text)
             self.finish(group)
 
 
 # This repo's pins
-SETUP = "In versions.yml"
 PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible": "ansible", "bootstrap_ansible_core": "ansible-core",
         "bootstrap_ansible_lint": "ansible-lint"}
 PYTHON = "python_version"
@@ -221,6 +220,7 @@ PYTHON = "python_version"
 def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
+        setup = str(repo / "versions.yml")   # the group's heading: the file's full path
         ansible_requires: list[str] = []
         ansible_latest = ""
 
@@ -233,7 +233,7 @@ def toolchain_steps(repo: Path) -> Steps:
             if project == "ansible-core":   # the one the latest ansible is built for, not the latest of all
                 spec = next((Requirement(r).specifier for r in ansible_requires if Requirement(r).name == "ansible-core"), None)
                 allowed, note = spec, f"fits ansible {ansible_latest} ({plain(spec)})" if spec else ""
-            pin = Pin(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], note=note, where=entry)
+            pin = Pin(setup, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], note=note, where=entry)
             c.add(pin)
             pin.latest = latest[2] if (latest := newest(releases, allowed)) else ""
             if found := newer(releases, tools[entry], allowed):
@@ -247,7 +247,7 @@ def toolchain_steps(repo: Path) -> Steps:
             minor = ".".join(tools[PYTHON].split(".")[:2])
             listed = json.loads(c.run(["uv", "python", "list", f"cpython-{minor}", "--only-downloads", "--output-format", "json"]))
             versions = [Version(e["version"]) for e in listed if e.get("variant", "default") == "default"]
-            pin = Pin(SETUP, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
+            pin = Pin(setup, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
             if versions:
                 pin.latest, pin.behind = str(max(versions)), max(versions) > Version(tools[PYTHON])
             c.add(pin)
@@ -260,9 +260,9 @@ def toolchain_steps(repo: Path) -> Steps:
         for entry in ("bootstrap_ansible", "bootstrap_ansible_core", "bootstrap_ansible_lint"):
             if entry in tools:
                 c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
-        c.finish(SETUP, order=list(tools))   # in the order of the file
+        c.finish(setup, order=list(tools))   # in the order of the file
         c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
-        c.pyproject(repo / "pyproject.toml", "pyproject.toml")
+        c.pyproject(repo / "pyproject.toml")
 
     return steps
 
@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     def table(group: str, members: list[Pin]) -> None:
         if not members:
             return
-        # the heading (the group: In <file>[ · <section>]) on its own line: a Table title wraps to the table's width
+        # the heading (the group: <file's path>[ · <section>]) on its own line: a Table title wraps to the table's width
         out.print(Text(group))
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
