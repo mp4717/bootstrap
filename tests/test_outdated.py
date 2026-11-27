@@ -99,8 +99,11 @@ def test_lists_what_is_behind_by_kind_in_the_order_of_its_file(repo, capsys):
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
         "ansible Python package 13.0.0 14.0.0 105 days",
         # not 2.22.0, the latest of all, nor 2.20.5: the one the latest ansible is built for
-        "ansible-core Python package 2.20.0 2.21.3 40 days what the latest ansible asks for: ~=2.21.2",
-        "python Python, via uv 3.13.1 3.13.4 ? the latest this uv can install",
+        "ansible-core Python package 2.20.0 2.21.3 40 days",
+        "python Python, via uv 3.13.1 3.13.4 ?",
+        # the notes, below the table: they don't widen it
+        "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
+        "python: the latest this uv can install",
         "Development tools · pyproject.toml",
         header,
         "ruff Python package 0.1.0 0.2.0 7 days",
@@ -108,6 +111,20 @@ def test_lists_what_is_behind_by_kind_in_the_order_of_its_file(repo, capsys):
     ]
     assert "ansible-lint" not in out   # up to date
     assert lines(out)[-1] == "7 pins checked, 6 behind"   # the summary comes last
+
+
+@pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),
+                                            (">=2.20,<2.22", "<2.22,>=2.20")])
+def test_says_a_range_plainly(spec, said):
+    from packaging.specifiers import SpecifierSet
+    assert outdated.plain(SpecifierSet(spec)) == said
+
+
+def test_the_rule_ends_with_the_table_not_the_note(repo, capsys):
+    _, out, _ = run(repo, capsys)
+    table = out.split("Development tools")[0].splitlines()
+    rule = next(line for line in table if line.startswith("─"))
+    assert max(len(line.rstrip()) for line in table if "fits ansible" not in line and "uv can install" not in line) == len(rule.rstrip())
 
 
 def test_prints_the_new_installer_checksum_to_paste(repo, capsys):

@@ -39,9 +39,8 @@ Run = Callable[[list[str]], str]
 Release = tuple[Version, datetime | None, str]   # version, when it came out, its name there (tag, version text)
 Steps = Callable[["Checker"], None]
 
-# The report's columns. Each table fits them to its own content; only the last one, unnamed, the note,
-# wraps when the terminal is narrow.
-COLUMNS = ("Pin", "Kind", "Pinned", "Latest", "Waiting", "")
+# The report's columns: each table fits them to its own content. A pin's note goes below the table.
+COLUMNS = ("Pin", "Kind", "Pinned", "Latest", "Waiting")
 
 # What a pin is, as the report says it: where its releases come from
 PACKAGE = "Python package"   # from PyPI
@@ -108,6 +107,16 @@ def newer(releases: list[Release], pinned: str, allowed: SpecifierSet | None = N
     if not after:
         return None
     return max(after, key=lambda r: r[0]), min((r[1] for r in after if r[1]), default=None)
+
+
+def plain(spec: SpecifierSet) -> str:
+    """A range as people say it: ~=2.22.0 is 2.22.x, ~=2.21.2 is 2.21.x from 2.21.2; other ranges as written."""
+    specs = list(spec)
+    if len(specs) != 1 or specs[0].operator != "~=":
+        return str(spec)
+    parts = specs[0].version.split(".")
+    said = ".".join([*parts[:-2], parts[-2], "x"])
+    return said if parts[-1] == "0" else f"{said} from {specs[0].version}"
 
 
 def read_versions(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -194,16 +203,17 @@ def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
         ansible_requires: list[str] = []
+        ansible_latest = ""
 
         def versions_pypi(entry: str, project: str) -> None:
-            nonlocal ansible_requires
+            nonlocal ansible_requires, ansible_latest
             releases, requires = pypi(project, c.fetch)
             allowed, note = None, ""
             if project == "ansible":
-                ansible_requires = requires
+                ansible_requires, ansible_latest = requires, max(releases)[2] if releases else ""
             if project == "ansible-core":   # the one the latest ansible is built for, not the latest of all
                 spec = next((Requirement(r).specifier for r in ansible_requires if Requirement(r).name == "ansible-core"), None)
-                allowed, note = spec, f"what the latest ansible asks for: {spec}" if spec else ""
+                allowed, note = spec, f"fits ansible {ansible_latest} ({plain(spec)})" if spec else ""
             if found := newer(releases, tools[entry], allowed):
                 (_, _, latest), since = found
                 c.add(Behind(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], latest, since,
@@ -262,11 +272,14 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         t = Table(title=Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")), title_justify="left",
                   box=box.SIMPLE_HEAD, show_edge=False, header_style="dim", pad_edge=False)
         for header in COLUMNS:
-            t.add_column(header, no_wrap=bool(header))
+            t.add_column(header, no_wrap=True)
         for b in members:
             t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned), Text(b.latest, style="green"),
-                      wait_cell(b), Text(b.note, style="dim italic"))
+                      wait_cell(b))
         out.print(t)
+        for b in members:   # below the table, so a long note doesn't widen it
+            if b.note:
+                out.print(Text.assemble("  ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
         out.print()
 
     if progress is None and out.is_terminal:
