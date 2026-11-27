@@ -1,0 +1,301 @@
+"""Which pinned versions are behind their latest release, and for how long.
+
+Run by bin/toolchain-outdated for this repo's pins:
+
+  versions.yml     PyPI (Ansible and its parts; uv's version list), uv (the Python it can install)
+  pyproject.toml   PyPI (the tests' dev group)
+
+Other repos that build on the toolchain import this module for their own pins: Checker looks them
+up, main() prints the report. Pre-releases and yanked releases don't count. "Waiting" is the time
+since the first release newer than the pin came out. Changes nothing: for a pin that comes with
+checksums it prints the new ones to paste. An entry of versions.yml that looks like a version and
+isn't checked is reported as not checked, so a new pin can't be forgotten.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.version import InvalidVersion, Version
+from rich import box
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+Fetch = Callable[[str], bytes]
+Run = Callable[[list[str]], str]
+Release = tuple[Version, datetime | None, str]   # version, when it came out, its name there (tag, version text)
+Steps = Callable[["Checker"], None]
+
+# The report's columns and their widths, fixed: each group's table is printed as soon as it is looked up,
+# before the next ones are known, and the columns line up across tables. Wide enough for the pins of today
+# (emuell/restic-browser, …); a longer cell wraps within its column. The last one, unnamed, is the note.
+COLUMNS = (("Pin", 21), ("Kind", 19), ("Pinned", 12), ("Latest", 12), ("Waiting", 8), ("", 44))
+
+# What a pin is, as the report says it: where its releases come from
+PACKAGE = "Python package"   # from PyPI
+RELEASE = "GitHub release"
+PYTHON_ITSELF = "Python, via uv"   # the builds uv downloads
+UV_INSTALLER = "astral.sh installer"   # uv: a program, installed by its own installer; PyPI only lists its versions
+
+VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: checked, or listed as not checked
+
+
+@dataclass
+class Behind:
+    group: str
+    name: str
+    kind: str    # PACKAGE, RELEASE, PYTHON_ITSELF or UV_INSTALLER
+    pinned: str
+    latest: str
+    since: datetime | None   # when the first newer release came out; None if unknown
+    note: str = ""
+    where: str = ""   # its entry in the group's file, for finish(order=…)
+
+
+def http_fetch(url: str) -> bytes:
+    headers = {"User-Agent": "toolchain-outdated"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):   # optional: a higher rate limit
+        headers["Authorization"] = f"Bearer {token}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+        return response.read()
+
+
+def run_command(argv: list[str]) -> str:
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+
+def _stable(text: str) -> Version | None:
+    try:
+        version = Version(text.removeprefix("v"))
+    except InvalidVersion:
+        return None
+    return None if version.is_prerelease or version.is_devrelease else version
+
+
+def pypi(name: str, fetch: Fetch) -> tuple[list[Release], list[str]]:
+    """The project's stable releases, and what its latest one requires."""
+    data = json.loads(fetch(f"https://pypi.org/pypi/{name}/json"))
+    releases = []
+    for text, files in data["releases"].items():
+        files = [f for f in files if not f["yanked"]]
+        if files and (version := _stable(text)):
+            releases.append((version, min(datetime.fromisoformat(f["upload_time_iso_8601"]) for f in files), text))
+    return releases, data["info"].get("requires_dist") or []
+
+
+def github(repo: str, fetch: Fetch) -> list[Release]:
+    data = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=100"))
+    return [(version, datetime.fromisoformat(r["published_at"]), r["tag_name"])
+            for r in data if not r["draft"] and not r["prerelease"] and (version := _stable(r["tag_name"]))]
+
+
+def newer(releases: list[Release], pinned: str, allowed: SpecifierSet | None = None) -> tuple[Release, datetime | None] | None:
+    """The latest release after `pinned` (within `allowed`), and when the first one after it came out."""
+    after = [r for r in releases if r[0] > Version(pinned) and (allowed is None or r[0] in allowed)]
+    if not after:
+        return None
+    return max(after, key=lambda r: r[0]), min((r[1] for r in after if r[1]), default=None)
+
+
+def read_versions(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """A versions.yml as setup-toolchain reads it, one line each: its entries, and the keys of each checksum
+    block (<name>_sha256:, its entries indented below it)."""
+    text = path.read_text()
+    entries = dict(re.findall(r'^(\w+): *"([^"]+)"', text, re.MULTILINE))
+    blocks = re.findall(r"^(\w+_sha256):\n((?:  .*\n)+)", text, re.MULTILINE)
+    return entries, {name: re.findall(r"^  (\w+):", body, re.MULTILINE) for name, body in blocks}
+
+
+class Checker:
+    """Looks the pins up one group after the other. show(label) is called as each lookup starts,
+    done(group, its pins that are behind) as each group is finished."""
+
+    def __init__(self, fetch: Fetch, run: Run, show: Callable[[str], None] = lambda _: None,
+                 done: Callable[[str, list[Behind]], None] = lambda group, behind: None):
+        self.fetch, self.run, self.show, self.done = fetch, run, show, done
+        self.behind: list[Behind] = []   # in the order they are reported
+        self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
+        self.unchecked: list[str] = []
+        self.failed: list[str] = []
+        self.checked = 0
+        self._group: list[Behind] = []
+
+    def look(self, name: str, label: str, lookup: Callable[[], None]) -> None:
+        self.checked += 1
+        self.show(label)
+        try:
+            lookup()
+        except Exception as exc:   # one source down doesn't hide what the others say
+            self.failed.append(f"{name}: {type(exc).__name__}: {exc}")
+
+    def add(self, behind: Behind) -> None:
+        self._group.append(behind)
+
+    def finish(self, group: str, order: list[str] | None = None) -> None:
+        """The group is done: report its pins that are behind, in `order` of their entries if given."""
+        members, self._group = [b for b in self._group if b.group == group], [b for b in self._group if b.group != group]
+        if order:
+            members.sort(key=lambda b: order.index(b.where))
+        self.behind += members
+        self.done(group, members)
+
+    def unlisted(self, label: str, entries: dict[str, str], known: set[str]) -> None:
+        self.unchecked += [f"{label}: {entry}" for entry, value in entries.items()
+                           if entry not in known and VERSION.fullmatch(value)]
+
+    def requirement(self, group: str, text: str) -> None:
+        """A requirement of a pyproject.toml: behind once a newer release is out (a range: once the latest is outside it)."""
+        req = Requirement(text)
+
+        def lookup() -> None:
+            releases, _ = pypi(req.name, self.fetch)
+            specs = list(req.specifier)
+            if len(specs) == 1 and specs[0].operator == "==" and "*" not in specs[0].version:
+                found = newer(releases, specs[0].version)
+            else:
+                inside = [r[0] for r in releases if r[0] in req.specifier]
+                found = newer(releases, str(max(inside))) if inside else None
+            if found:
+                (_, _, latest), since = found
+                self.add(Behind(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="), latest, since))
+
+        self.look(text, req.name, lookup)
+
+    def pyproject_groups(self, path: Path) -> dict[str, list[str]]:
+        """A pyproject.toml's requirements: dependencies, each dependency group, build-system.requires."""
+        project = tomllib.loads(path.read_text())
+        return {"dependencies": project.get("project", {}).get("dependencies", []),
+                **{f"dependency-groups.{name}": reqs for name, reqs in project.get("dependency-groups", {}).items()},
+                "build-system.requires": project.get("build-system", {}).get("requires", [])}
+
+
+# This repo's pins
+SETUP = "Installed by setup-toolchain (versions.yml)"
+DEV = "Development tools (pyproject.toml)"
+PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible": "ansible", "bootstrap_ansible_core": "ansible-core",
+        "bootstrap_ansible_lint": "ansible-lint"}
+PYTHON = "python_version"
+
+
+def toolchain_steps(repo: Path) -> Steps:
+    def steps(c: Checker) -> None:
+        tools, _ = read_versions(repo / "versions.yml")
+        ansible_requires: list[str] = []
+
+        def versions_pypi(entry: str, project: str) -> None:
+            nonlocal ansible_requires
+            releases, requires = pypi(project, c.fetch)
+            allowed, note = None, ""
+            if project == "ansible":
+                ansible_requires = requires
+            if project == "ansible-core":   # the one the latest ansible is built for, not the latest of all
+                spec = next((Requirement(r).specifier for r in ansible_requires if Requirement(r).name == "ansible-core"), None)
+                allowed, note = spec, f"what the latest ansible asks for: {spec}" if spec else ""
+            if found := newer(releases, tools[entry], allowed):
+                (_, _, latest), since = found
+                c.add(Behind(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], latest, since,
+                             note, entry))
+                if entry == "bootstrap_uv":
+                    digest = hashlib.sha256(c.fetch(f"https://astral.sh/uv/{latest}/install.sh")).hexdigest()
+                    c.paste.setdefault("versions.yml", []).append(f'bootstrap_uv_installer_sha256: "{digest}"   # uv {latest}')
+
+        def versions_python() -> None:
+            minor = ".".join(tools[PYTHON].split(".")[:2])
+            listed = json.loads(c.run(["uv", "python", "list", f"cpython-{minor}", "--only-downloads", "--output-format", "json"]))
+            versions = [Version(e["version"]) for e in listed if e.get("variant", "default") == "default"]
+            if versions and max(versions) > Version(tools[PYTHON]):
+                c.add(Behind(SETUP, "python", PYTHON_ITSELF, tools[PYTHON], str(max(versions)), None,
+                             "the latest this uv can install", PYTHON))
+
+        for entry in ("bootstrap_ansible", *(e for e in PYPI if e != "bootstrap_ansible")):   # ansible before ansible-core
+            if entry in tools:
+                c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
+        if PYTHON in tools:
+            c.look(PYTHON, "python", versions_python)
+        c.finish(SETUP, order=list(tools))   # in the order of the file, not of the lookups
+        c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
+        for reqs in c.pyproject_groups(repo / "pyproject.toml").values():
+            for text in reqs:
+                c.requirement(DEV, text)
+        c.finish(DEV)
+
+    return steps
+
+
+def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch = http_fetch, run: Run = run_command,
+         now: datetime | None = None, progress: Callable[[str], None] | None = None, *,
+         prog: str = "toolchain-outdated", steps: Steps | None = None, source: str = "lib/outdated.py") -> int:
+    """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, a summary.
+    prog/steps/source: another repo's command, its pins (Checker calls), and the file to teach about new pins."""
+    parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions that are behind.")
+    parser.parse_args(argv)
+    now = now or datetime.now(UTC)
+    steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[1])
+    # Colors and the spinner only in a terminal; elsewhere (a pipe, a file) plain text, wide enough not to wrap.
+    # The spinner is on the report's console, which prints each table above it.
+    out = Console(highlight=False, width=None if sys.stdout.isatty() else 200)
+    err = Console(stderr=True, highlight=False, width=None if sys.stderr.isatty() else 200)
+
+    def wait_cell(b: Behind) -> Text:
+        if b.since is None:
+            return Text("?", style="dim")
+        days = (now - b.since).days
+        return Text(f"{days} day" + ("" if days == 1 else "s"), style="yellow" if days > 30 else "")
+
+    def table(group: str, members: list[Behind]) -> None:
+        if not members:
+            return
+        title, _, where = group.partition(" (")
+        t = Table(title=Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")), title_justify="left",
+                  box=box.SIMPLE_HEAD, show_edge=False, header_style="dim", pad_edge=False)
+        for header, width in COLUMNS:
+            t.add_column(header, width=width, overflow="fold")
+        for b in members:
+            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned), Text(b.latest, style="green"),
+                      wait_cell(b), Text(b.note, style="dim italic"))
+        out.print(t)
+        out.print()
+
+    if progress is None and out.is_terminal:
+        with out.status("Checking …") as spinner:   # which lookup is going on; gone once all are done
+            c = Checker(fetch, run, lambda label: spinner.update(f"Checking {label} …"), table)
+            steps(c)
+    else:
+        c = Checker(fetch, run, progress or (lambda _: None), table)
+        steps(c)
+    for where, lines in c.paste.items():
+        out.print(Text(f"To paste into {where}", style="bold"))
+        for line in lines:
+            out.print(Text(f"  {line}"), soft_wrap=True)
+        out.print()
+    if c.unchecked:
+        out.print(Text(f"Not checked (teach {source} where their releases are)", style="bold yellow"))
+        for line in c.unchecked:
+            out.print(Text(f"  {line}"), soft_wrap=True)
+        out.print()
+    out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",
+                            (f"{len(c.behind)} behind", "bold yellow" if c.behind else "bold green")))
+    if c.failed:
+        err.print(Text("Could not be checked:", style="bold red"))
+        for line in c.failed:
+            err.print(Text(f"  {line}"), soft_wrap=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

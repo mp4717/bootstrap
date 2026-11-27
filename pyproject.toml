@@ -1,13 +1,15 @@
 [project]
 name = "toolchain"
 version = "1.0.0"
-description = "The tests of setup-toolchain (not a package)"
+description = "The tests of setup-toolchain and toolchain-outdated's environment (not a package)"
 requires-python = "==3.13.*"
 dependencies = []
 
 [dependency-groups]
 dev = [
+    "packaging==26.3",   # bin/toolchain-outdated: versions and requirements as PyPI has them
     "pytest==9.2.0",
+    "rich==15.0.0",   # bin/toolchain-outdated: the report's tables and colors
     "ruff==0.17.5",
 ]
 

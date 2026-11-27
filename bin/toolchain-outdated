@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Which of versions.yml's and pyproject.toml's pins are behind their latest release, and for how long.
+# Changes nothing; for uv it prints the new installer checksum to paste into versions.yml.
+#
+#   toolchain-outdated
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"   # uv (setup-toolchain)
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# The tests' environment (as toolchain-test): packaging and rich, pinned in pyproject.toml
+export UV_PROJECT_ENVIRONMENT="$HOME/.cache/toolchain/venv"
+exec uv run --quiet --managed-python --project "$repo" python "$repo/lib/outdated.py" "$@"
