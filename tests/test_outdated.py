@@ -119,6 +119,15 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
     assert lines(out)[-1] == "To update: toolchain-update"   # one line at the end, for every file; no summary
 
 
+def test_a_table_with_nothing_behind_has_no_waiting_column(repo, capsys):
+    pyproject = repo / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace("ruff==0.1.0", "ruff==0.2.0").replace("pytest==9.0.0", "pytest==9.0.1"))
+    _, out, _ = run(repo, capsys)
+    table = lines(out.split(str(pyproject))[1])
+    assert table[:3] == ["Pin Pinned Latest", "ruff 0.2.0 0.2.0", "pytest 9.0.1 9.0.1"]
+    assert "Pin Kind Pinned Latest Waiting" in lines(out)   # versions.yml has pins behind: its table keeps it
+
+
 @pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),
                                             (">=2.20,<2.22", "<2.22,>=2.20")])
 def test_says_a_range_plainly(spec, said):

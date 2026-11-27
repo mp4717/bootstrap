@@ -341,13 +341,14 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         out.print(Text(f" {group}"))   # one space: in line with the table's text, notes and hints
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         kinds = any(b.kind for b in members)
+        waiting = any(b.behind for b in members)   # all up to date: nothing to wait for
         for header in COLUMNS:
-            if header != "Kind" or kinds:
+            if (header != "Kind" or kinds) and (header != "Waiting" or waiting):
                 t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
         for b in members:
             # Pinned's color says it: green up to date, yellow behind
             t.add_row(Text(b.name), *([Text(b.kind, style="dim")] if kinds else []),
-                      Text(b.pinned, style="yellow" if b.behind else "green"), Text(b.latest), wait_cell(b))
+                      Text(b.pinned, style="yellow" if b.behind else "green"), Text(b.latest), *([wait_cell(b)] if waiting else []))
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if b.note:
