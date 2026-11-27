@@ -8,8 +8,9 @@ Run by bin/toolchain-outdated for this repo's pins:
 Other repos that build on the toolchain import this module for their own pins: Checker looks them
 up, main() prints the report. Pre-releases and yanked releases don't count. "Waiting" is the time
 since the first release newer than the pin came out. Changes nothing, except with --update: then
-it writes what Checker.update() recorded (here: the newer versions and uv's installer checksum)
-into versions.yml. Lines a repo records with Checker.paste are printed to paste by hand. An entry
+it writes what Checker.update() recorded: here the newer versions and uv's installer checksum into
+versions.yml, and the newer == pins into pyproject.toml (then uv lock; a range is left to be changed
+by hand). Lines a repo records with Checker.paste are printed to paste by hand. An entry
 of versions.yml that looks like a version and isn't checked is reported as not checked, so a new
 pin can't be forgotten.
 """
@@ -65,6 +66,7 @@ class Pin:
     since: datetime | None = None   # when the first newer release came out; None if unknown
     note: str = ""
     where: str = ""   # its entry in the group's file, for finish(order=…)
+    by_hand: bool = False   # --update can't move it (a range): its note says how
 
 
 def http_fetch(url: str) -> bytes:
@@ -137,6 +139,15 @@ def set_pins(path: Path, values: dict[str, str]) -> None:
     path.write_text(text)
 
 
+def set_requirements(path: Path, values: dict[str, str]) -> None:
+    """Write new requirements into a pyproject.toml: each quoted requirement ("ruff==0.17.5") replaced as a whole."""
+    text = path.read_text()
+    for old, new in values.items():
+        assert text.count(f'"{old}"') == 1, f"{old} not once in {path}"
+        text = text.replace(f'"{old}"', f'"{new}"')
+    path.write_text(text)
+
+
 def read_versions(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     """A versions.yml as setup-toolchain reads it, one line each: its entries, and the keys of each checksum
     block (<name>_sha256:, its entries indented below it)."""
@@ -151,8 +162,8 @@ class Checker:
     done(group, its pins) as each group is finished."""
 
     def __init__(self, fetch: Fetch, run: Run, show: Callable[[str], None] = lambda _: None,
-                 done: Callable[[str, list[Pin]], None] = lambda group, pins: None):
-        self.fetch, self.run, self.show, self.done = fetch, run, show, done
+                 done: Callable[[str, list[Pin]], None] = lambda group, pins: None, prog: str = "toolchain-outdated"):
+        self.fetch, self.run, self.show, self.done, self.prog = fetch, run, show, done, prog
         self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
         self.updates: dict[Path, list[tuple[str, str, str]]] = {}   # file -> (entry, new value, what it says: "uv 1.1.0" or "")
@@ -200,8 +211,9 @@ class Checker:
         self.unchecked += [f"{label}: {entry}" for entry, value in entries.items()
                            if entry not in known and VERSION.fullmatch(value)]
 
-    def requirement(self, group: str, text: str) -> None:
-        """A requirement of a pyproject.toml: behind once a newer release is out (a range: once the latest is outside it)."""
+    def requirement(self, path: Path, group: str, text: str) -> None:
+        """A requirement of the pyproject.toml at `path`: behind once a newer release is out (a range: once the latest
+        is outside it). --update moves a == pin; a range is left to be changed by hand."""
         req = Requirement(text)
 
         def lookup() -> None:
@@ -217,6 +229,10 @@ class Checker:
                 pin.latest = latest[2]
             if found:
                 pin.behind, pin.since = True, found[1]
+                if len(specs) == 1 and specs[0].operator == "==":
+                    self.update(path, text, text.replace(f"=={specs[0].version}", f"=={found[0][2]}"), f"{req.name} {found[0][2]}")
+                else:
+                    pin.by_hand, pin.note = True, f"a range: change it by hand, then: uv lock --project {path.parent}"
             self.add(pin)
 
         self.look(text, req.name, lookup)
@@ -224,7 +240,7 @@ class Checker:
     def pyproject(self, path: Path) -> None:
         """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
         name), build-system. The heading is the file's path, with the section when the file has more than one."""
-        self.howto(path, f"change the version, then: uv lock --project {path.parent}")
+        self.howto(path, f"{self.prog} --update")
         project = tomllib.loads(path.read_text())
         sections = {"dependencies": project.get("project", {}).get("dependencies", []),
                     **project.get("dependency-groups", {}),
@@ -233,7 +249,7 @@ class Checker:
         for name, reqs in sections.items():
             group = f"{path} · {name}" if len(sections) > 1 else str(path)
             for text in reqs:
-                self.requirement(group, text)
+                self.requirement(path, group, text)
             self.finish(group)
 
 
@@ -247,7 +263,7 @@ def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
         setup = str(repo / "versions.yml")   # the group's heading: the file's full path
-        c.howto(repo / "versions.yml", "toolchain-outdated --update")
+        c.howto(repo / "versions.yml", f"{c.prog} --update")
         ansible_requires: list[str] = []
         ansible_latest = ""
 
@@ -275,7 +291,7 @@ def toolchain_steps(repo: Path) -> Steps:
             minor = ".".join(tools[PYTHON].split(".")[:2])
             listed = json.loads(c.run(["uv", "python", "list", f"cpython-{minor}", "--only-downloads", "--output-format", "json"]))
             versions = [Version(e["version"]) for e in listed if e.get("variant", "default") == "default"]
-            pin = Pin(setup, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
+            pin = Pin(setup, "python", PYTHON_ITSELF, tools[PYTHON], note=f"the latest {minor} this uv can install", where=PYTHON)
             if versions:
                 pin.latest, pin.behind = str(max(versions)), max(versions) > Version(tools[PYTHON])
             if pin.behind:
@@ -332,23 +348,23 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                 t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
         for b in members:
             # Pinned's color says it: green up to date, yellow behind
-            t.add_row(Text(b.name, style="bold"), *([Text(b.kind, style="dim")] if kinds else []),
+            t.add_row(Text(b.name), *([Text(b.kind, style="dim")] if kinds else []),
                       Text(b.pinned, style="yellow" if b.behind else "green"), Text(b.latest), wait_cell(b))
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if b.note:
                 out.print(Text.assemble(" ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
         path = c.file_of(group)
-        if path and any(b.behind for b in members) and not (args.update and path in c.updates):   # --update: done below
-            out.print(Text.assemble(" ", ("To update: ", "dim"), (c.how[path], "bold")))
+        if path and any(b.behind and not b.by_hand for b in members) and not (args.update and path in c.updates):
+            out.print(Text.assemble(" ", ("To update: ", "dim"), c.how[path]))   # --update: it says what it updated
         out.print()
 
     if progress is None and out.is_terminal:
         with out.status("Checking …") as spinner:   # which lookup is going on; gone once all are done
-            c = Checker(fetch, run, lambda label: spinner.update(f"Checking {label} …"), table)
+            c = Checker(fetch, run, lambda label: spinner.update(f"Checking {label} …"), table, prog)
             steps(c)
     else:
-        c = Checker(fetch, run, progress or (lambda _: None), table)
+        c = Checker(fetch, run, progress or (lambda _: None), table, prog)
         steps(c)
     for where, lines in c.paste.items():
         out.print(Text(f"To paste into {where}", style="bold"))
@@ -362,7 +378,11 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         out.print()
     if args.update and not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
         for path, changes in c.updates.items():
-            set_pins(path, {entry: value for entry, value, _ in changes})
+            if path.suffix == ".toml":   # a pyproject.toml: its requirements as written, then its lock file
+                set_requirements(path, {entry: value for entry, value, _ in changes})
+                c.run(["uv", "lock", "--project", str(path.parent)])
+            else:
+                set_pins(path, {entry: value for entry, value, _ in changes})
             out.print(Text(f"Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="bold green"), soft_wrap=True)
             out.print()
     out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",

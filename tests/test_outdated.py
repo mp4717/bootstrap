@@ -67,7 +67,13 @@ PAGES = {
 }
 
 
+LOCKED = []   # the uv lock commands --update ran
+
+
 def uv_python(argv):
+    if argv[:2] == ["uv", "lock"]:
+        LOCKED.append(argv)
+        return ""
     assert argv[:4] == ["uv", "python", "list", "cpython-3.13"]
     return json.dumps([{"version": "3.13.4", "variant": "default"}, {"version": "3.13.9", "variant": "freethreaded"}])
 
@@ -103,14 +109,14 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ansible-core Python package 2.20.0 2.21.3 40 days",
         "ansible-lint Python package 26.1.0 26.1.0",   # every pin is listed; Pinned's color says whether it is behind
         # the notes, below the table: they don't widen it
-        "python: the latest this uv can install",
+        "python: the latest 3.13 this uv can install",   # its minor version stays: 3.14 is not suggested
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
         "To update: toolchain-outdated --update",   # under a table with a pin behind
         str(repo / "pyproject.toml"),   # one section only: no section name
         "Pin Pinned Latest Waiting",   # pyproject.toml: all Python packages, no Kind
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
-        f"To update: change the version, then: uv lock --project {repo}",
+        "To update: toolchain-outdated --update",   # pyproject.toml too
     ]
     assert "7 pins checked, 6 behind" in lines(out)
 
@@ -144,11 +150,19 @@ def test_without_update_nothing_is_written(repo, capsys):
 
 
 
-def test_with_update_versions_yml_says_no_more_how_to_update(repo, capsys):
+def test_with_update_no_table_says_how_to_update(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
-    assert "To update: toolchain-outdated --update" not in lines(out)   # done: it says what it updated
-    assert f"To update: change the version, then: uv lock --project {repo}" in lines(out)
+    assert not any(line.startswith("To update:") for line in lines(out))   # done: it says what it updated
     assert lines(out)[-1] == "7 pins checked, 6 behind"   # nothing after the summary
+
+
+def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
+    LOCKED.clear()
+    before = (repo / "pyproject.toml").read_text()
+    _, out, _ = run(repo, capsys, "--update")
+    assert (repo / "pyproject.toml").read_text() == before.replace("ruff==0.1.0", "ruff==0.2.0").replace("pytest==9.0.0", "pytest==9.0.1")
+    assert LOCKED == [["uv", "lock", "--project", str(repo)]]
+    assert f"Updated {repo / 'pyproject.toml'}: ruff 0.2.0, pytest 9.0.1" in " ".join(out.split())
 
 
 def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):

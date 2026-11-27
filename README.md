@@ -24,12 +24,10 @@ here instead of pinning them again.
 ## Changing a pin
 
 `bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`) and which are behind
-their latest release. `bin/toolchain-outdated --update` writes the newer versions into `versions.yml`,
-with uv's installer checksum (one script for every platform), and writes nothing if a lookup failed.
-Check with `git diff`, run `bin/setup-toolchain`, commit, then run `bin/setup-toolchain` on the other
-machines.
-
-A dev tool in `pyproject.toml`: change its version, then `uv lock` and `bin/toolchain-test`.
+their latest release. `bin/toolchain-outdated --update` writes the newer versions: into `versions.yml`,
+with uv's installer checksum (one script for every platform), and into `pyproject.toml`, then runs
+`uv lock`. It writes nothing if a lookup failed. Check with `git diff`, run `bin/setup-toolchain` and
+`bin/toolchain-test`, commit, then run `bin/setup-toolchain` on the other machines.
 
 ## Development
 
