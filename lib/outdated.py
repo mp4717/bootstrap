@@ -1,4 +1,4 @@
-"""Which pinned versions are behind their latest release, and for how long.
+"""Every pinned version, and which are behind their latest release, and for how long.
 
 Run by bin/toolchain-outdated for this repo's pins:
 
@@ -52,13 +52,13 @@ VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: che
 
 
 @dataclass
-class Behind:
+class Pin:
     group: str
     name: str
     kind: str    # PACKAGE, RELEASE, PYTHON_ITSELF or UV_INSTALLER
     pinned: str
-    latest: str
-    since: datetime | None   # when the first newer release came out; None if unknown
+    latest: str | None = None   # the newer release to move to; None: up to date
+    since: datetime | None = None   # when the first newer release came out; None if unknown
     note: str = ""
     where: str = ""   # its entry in the group's file, for finish(order=…)
 
@@ -130,17 +130,17 @@ def read_versions(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
 
 class Checker:
     """Looks the pins up one group after the other. show(label) is called as each lookup starts,
-    done(group, its pins that are behind) as each group is finished."""
+    done(group, its pins) as each group is finished."""
 
     def __init__(self, fetch: Fetch, run: Run, show: Callable[[str], None] = lambda _: None,
-                 done: Callable[[str, list[Behind]], None] = lambda group, behind: None):
+                 done: Callable[[str, list[Pin]], None] = lambda group, pins: None):
         self.fetch, self.run, self.show, self.done = fetch, run, show, done
-        self.behind: list[Behind] = []   # in the order they are reported
+        self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
         self.unchecked: list[str] = []
         self.failed: list[str] = []
         self.checked = 0
-        self._group: list[Behind] = []
+        self._group: list[Pin] = []
 
     def look(self, name: str, label: str, lookup: Callable[[], None]) -> None:
         self.checked += 1
@@ -150,15 +150,19 @@ class Checker:
         except Exception as exc:   # one source down doesn't hide what the others say
             self.failed.append(f"{name}: {type(exc).__name__}: {exc}")
 
-    def add(self, behind: Behind) -> None:
-        self._group.append(behind)
+    @property
+    def behind(self) -> list[Pin]:
+        return [p for p in self.pins if p.latest]
+
+    def add(self, pin: Pin) -> None:
+        self._group.append(pin)
 
     def finish(self, group: str, order: list[str] | None = None) -> None:
-        """The group is done: report its pins that are behind, in `order` of their entries if given."""
+        """The group is done: report its pins, in `order` of their entries if given."""
         members, self._group = [b for b in self._group if b.group == group], [b for b in self._group if b.group != group]
         if order:
             members.sort(key=lambda b: order.index(b.where))
-        self.behind += members
+        self.pins += members
         self.done(group, members)
 
     def unlisted(self, label: str, entries: dict[str, str], known: set[str]) -> None:
@@ -177,9 +181,10 @@ class Checker:
             else:
                 inside = [r[0] for r in releases if r[0] in req.specifier]
                 found = newer(releases, str(max(inside))) if inside else None
+            pin = Pin(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="))
             if found:
-                (_, _, latest), since = found
-                self.add(Behind(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="), latest, since))
+                (_, _, pin.latest), pin.since = found
+            self.add(pin)
 
         self.look(text, req.name, lookup)
 
@@ -214,10 +219,11 @@ def toolchain_steps(repo: Path) -> Steps:
             if project == "ansible-core":   # the one the latest ansible is built for, not the latest of all
                 spec = next((Requirement(r).specifier for r in ansible_requires if Requirement(r).name == "ansible-core"), None)
                 allowed, note = spec, f"fits ansible {ansible_latest} ({plain(spec)})" if spec else ""
+            pin = Pin(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], note=note, where=entry)
+            c.add(pin)
             if found := newer(releases, tools[entry], allowed):
-                (_, _, latest), since = found
-                c.add(Behind(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], latest, since,
-                             note, entry))
+                (_, _, latest), pin.since = found
+                pin.latest = latest
                 if entry == "bootstrap_uv":
                     digest = hashlib.sha256(c.fetch(f"https://astral.sh/uv/{latest}/install.sh")).hexdigest()
                     c.paste.setdefault("versions.yml", []).append(f'bootstrap_uv_installer_sha256: "{digest}"   # uv {latest}')
@@ -226,9 +232,10 @@ def toolchain_steps(repo: Path) -> Steps:
             minor = ".".join(tools[PYTHON].split(".")[:2])
             listed = json.loads(c.run(["uv", "python", "list", f"cpython-{minor}", "--only-downloads", "--output-format", "json"]))
             versions = [Version(e["version"]) for e in listed if e.get("variant", "default") == "default"]
+            pin = Pin(SETUP, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
             if versions and max(versions) > Version(tools[PYTHON]):
-                c.add(Behind(SETUP, "python", PYTHON_ITSELF, tools[PYTHON], str(max(versions)), None,
-                             "the latest this uv can install", PYTHON))
+                pin.latest = str(max(versions))
+            c.add(pin)
 
         for entry in ("bootstrap_ansible", *(e for e in PYPI if e != "bootstrap_ansible")):   # ansible before ansible-core
             if entry in tools:
@@ -250,7 +257,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
          prog: str = "toolchain-outdated", steps: Steps | None = None, source: str = "lib/outdated.py") -> int:
     """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, a summary.
     prog/steps/source: another repo's command, its pins (Checker calls), and the file to teach about new pins."""
-    parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions that are behind.")
+    parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
     parser.parse_args(argv)
     now = now or datetime.now(UTC)
     steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[1])
@@ -259,13 +266,15 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     out = Console(highlight=False, width=None if sys.stdout.isatty() else 200)
     err = Console(stderr=True, highlight=False, width=None if sys.stderr.isatty() else 200)
 
-    def wait_cell(b: Behind) -> Text:
+    def wait_cell(b: Pin) -> Text:
+        if b.latest is None:
+            return Text("")
         if b.since is None:
             return Text("?", style="dim")
         days = (now - b.since).days
         return Text(f"{days} day" + ("" if days == 1 else "s"), style="yellow" if days > 30 else "")
 
-    def table(group: str, members: list[Behind]) -> None:
+    def table(group: str, members: list[Pin]) -> None:
         if not members:
             return
         title, _, where = group.partition(" (")
@@ -274,7 +283,8 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for header in COLUMNS:
             t.add_column(header, no_wrap=True)
         for b in members:
-            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned), Text(b.latest, style="green"),
+            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned),
+                      Text(b.latest, style="green") if b.latest else Text("up to date", style="dim"),
                       wait_cell(b))
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it

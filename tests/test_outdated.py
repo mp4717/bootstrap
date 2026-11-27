@@ -90,7 +90,7 @@ def test_needs_no_other_repo(repo, capsys):
     assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
 
 
-def test_lists_what_is_behind_by_kind_in_the_order_of_its_file(repo, capsys):
+def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
     _, out, _ = run(repo, capsys)
     header = "Pin Kind Pinned Latest Waiting"
     assert lines(out.split("To paste")[0]) == [
@@ -100,6 +100,7 @@ def test_lists_what_is_behind_by_kind_in_the_order_of_its_file(repo, capsys):
         "ansible Python package 13.0.0 14.0.0 105 days",
         # not 2.22.0, the latest of all, nor 2.20.5: the one the latest ansible is built for
         "ansible-core Python package 2.20.0 2.21.3 40 days",
+        "ansible-lint Python package 26.1.0 up to date",   # every pin is listed, not only the ones behind
         "python Python, via uv 3.13.1 3.13.4 ?",
         # the notes, below the table: they don't widen it
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
@@ -109,7 +110,6 @@ def test_lists_what_is_behind_by_kind_in_the_order_of_its_file(repo, capsys):
         "ruff Python package 0.1.0 0.2.0 7 days",
         "pytest Python package 9.0.0 9.0.1 1 day",
     ]
-    assert "ansible-lint" not in out   # up to date
     assert lines(out)[-1] == "7 pins checked, 6 behind"   # the summary comes last
 
 
