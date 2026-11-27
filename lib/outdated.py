@@ -120,6 +120,13 @@ def newer(releases: list[Release], pinned: str, allowed: SpecifierSet | None = N
     return max(after, key=lambda r: r[0]), min((r[1] for r in after if r[1]), default=None)
 
 
+def tilde(text: str | Path) -> str:
+    """A path (or a group: a path with " · section") as shown: the home folder as ~."""
+    home = str(Path.home())
+    text = str(text)
+    return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
+
+
 def plain(spec: SpecifierSet) -> str:
     """A range as people say it: ~=2.22.0 is 2.22.x, ~=2.21.2 is 2.21.x from 2.21.2; other ranges as written."""
     specs = list(spec)
@@ -230,7 +237,7 @@ class Checker:
                 if len(specs) == 1 and specs[0].operator == "==":
                     self.update(path, text, text.replace(f"=={specs[0].version}", f"=={found[0][2]}"), f"{req.name} {found[0][2]}")
                 else:
-                    pin.by_hand, pin.note = True, f"a range: change it by hand, then: uv lock --project {path.parent}"
+                    pin.by_hand, pin.note = True, f"a range: change it by hand, then: uv lock --project {tilde(path.parent)}"
             self.add(pin)
 
         self.look(text, req.name, lookup)
@@ -338,7 +345,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         if not members:
             return
         # the heading (the group: <file's path>[ · <section>]) on its own line: a Table title wraps to the table's width
-        out.print(Text(f" {group}"))   # one space: in line with the table's text, notes and hints
+        out.print(Text(f" {tilde(group)}"))   # one space: in line with the table's text, notes and hints
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         kinds = any(b.kind for b in members)
         waiting = any(b.behind for b in members)   # all up to date: nothing to wait for
@@ -382,7 +389,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                 c.run(["uv", "lock", "--project", str(path.parent)])
             else:
                 set_pins(path, {entry: value for entry, value, _ in changes})
-            out.print(Text(f"Updated {path}:", style="green"), soft_wrap=True)   # as the blocks above: items below it
+            out.print(Text(f"Updated {tilde(path)}:", style="green"), soft_wrap=True)   # as the blocks above: items below it
             for _, _, said in changes:
                 if said:   # "" for a checksum
                     out.print(Text(f"  {said}", style="green"))

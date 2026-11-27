@@ -119,6 +119,15 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
     assert lines(out)[-1] == "To update: toolchain-update"   # one line at the end, for every file; no summary
 
 
+def test_paths_in_the_home_folder_start_with_a_tilde(repo, capsys, monkeypatch):
+    monkeypatch.setenv("HOME", str(repo.parent))
+    _, out, _ = run(repo, capsys, "--update")
+    said = [line.strip() for line in out.splitlines()]
+    assert f"~/{repo.name}/versions.yml" in said   # the heading
+    assert f"Updated ~/{repo.name}/pyproject.toml:" in said
+    assert str(repo) not in out
+
+
 def test_a_table_with_nothing_behind_has_no_waiting_column(repo, capsys):
     pyproject = repo / "pyproject.toml"
     pyproject.write_text(pyproject.read_text().replace("ruff==0.1.0", "ruff==0.2.0").replace("pytest==9.0.0", "pytest==9.0.1"))
