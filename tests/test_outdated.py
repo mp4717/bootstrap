@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -134,10 +135,17 @@ def test_prints_each_table_as_soon_as_its_group_is_looked_up(repo, capsys):
     assert "pins checked" not in "".join(out for _, out in seen)   # the summary at the end
 
 
-def test_columns_line_up_across_groups(repo, capsys):
-    _, out, _ = run(repo, capsys)
-    rows = [line for line in out.splitlines() if line.lstrip().startswith(("ansible ", "ruff "))]
-    assert len(rows) == 2 and len({row.index("Python package") for row in rows}) == 1
+def test_only_the_note_wraps_in_a_narrow_terminal(repo, capsys, monkeypatch):
+    # each table fits its own columns to their content; a cell is never broken, only the note wraps
+    monkeypatch.setattr(outdated.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("COLUMNS", "80")
+    outdated.main([], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW, progress=lambda _: None)
+    out = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
+    table = lines(out.split("To paste")[0])
+    assert "Pin Kind Pinned Latest Waiting" in table
+    assert "uv astral.sh installer 1.0.0 1.1.0 13 days" in table
+    assert "ruff Python package 0.1.0 0.2.0 7 days" in table
+    assert max(len(line) for line in out.split("To paste")[0].splitlines()) <= 80   # the paste lines stay whole
 
 
 def test_a_listing_that_cant_be_read_fails_but_the_rest_is_still_shown(repo, capsys):

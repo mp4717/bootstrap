@@ -39,10 +39,9 @@ Run = Callable[[list[str]], str]
 Release = tuple[Version, datetime | None, str]   # version, when it came out, its name there (tag, version text)
 Steps = Callable[["Checker"], None]
 
-# The report's columns and their widths, fixed: each group's table is printed as soon as it is looked up,
-# before the next ones are known, and the columns line up across tables. Wide enough for the pins of today
-# (emuell/restic-browser, …); a longer cell wraps within its column. The last one, unnamed, is the note.
-COLUMNS = (("Pin", 21), ("Kind", 19), ("Pinned", 12), ("Latest", 12), ("Waiting", 8), ("", 44))
+# The report's columns. Each table fits them to its own content; only the last one, unnamed, the note,
+# wraps when the terminal is narrow.
+COLUMNS = ("Pin", "Kind", "Pinned", "Latest", "Waiting", "")
 
 # What a pin is, as the report says it: where its releases come from
 PACKAGE = "Python package"   # from PyPI
@@ -262,8 +261,8 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         title, _, where = group.partition(" (")
         t = Table(title=Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")), title_justify="left",
                   box=box.SIMPLE_HEAD, show_edge=False, header_style="dim", pad_edge=False)
-        for header, width in COLUMNS:
-            t.add_column(header, width=width, overflow="fold")
+        for header in COLUMNS:
+            t.add_column(header, no_wrap=bool(header))
         for b in members:
             t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned), Text(b.latest, style="green"),
                       wait_cell(b), Text(b.note, style="dim italic"))
