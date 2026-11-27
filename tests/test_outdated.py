@@ -1,21 +1,13 @@
-"""lib/outdated.py on a made-up toolchain with made-up release listings; never contacts a server."""
+"""toolchain.outdated on a made-up toolchain with made-up release listings; never contacts a server."""
 
 import hashlib
-import importlib.util
 import json
 import re
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("toolchain_outdated", REPO / "lib/outdated.py")
-assert _spec and _spec.loader
-outdated = importlib.util.module_from_spec(_spec)
-sys.modules["toolchain_outdated"] = outdated
-_spec.loader.exec_module(outdated)
+from toolchain import outdated
 
 NOW = datetime(2026, 11, 14, 12, tzinfo=UTC)   # the made-up releases all came out at 12:00
 

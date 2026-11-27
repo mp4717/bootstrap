@@ -360,7 +360,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml and pyproject.toml")
     args = parser.parse_args(argv)
     now = now or datetime.now(UTC)
-    steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[1])
+    steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[2])
     # Colors and the spinner only in a terminal; elsewhere (a pipe, a file) plain text, wide enough not to wrap.
     # The spinner is on the report's console, which prints each table above it.
     out = Console(highlight=False, width=None if sys.stdout.isatty() else 200)

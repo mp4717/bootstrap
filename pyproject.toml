@@ -1,20 +1,22 @@
 [project]
 name = "toolchain"
 version = "1.0.0"
-description = "The tests of setup-toolchain and toolchain-outdated's environment (not a package)"
+description = "The toolchain's engine for checking pins, and its tests"
 requires-python = "==3.13.*"
-dependencies = []
-
-[dependency-groups]
-dev = [
+dependencies = [
     "packaging==26.4",   # bin/toolchain-outdated: versions and requirements as PyPI has them
-    "pytest==9.2.0",
     "rich==15.0.0",   # bin/toolchain-outdated: the report's tables and colors
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
     "ruff==0.17.6",
 ]
 
-[tool.uv]
-package = false
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -26,4 +28,4 @@ line-length = 130
 [tool.ruff.lint]
 # Explicit, so a ruff upgrade doesn't change what is checked
 select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP", "RUF"]
-ignore = ["RUF001"]   # "·" and "✓" in strings are deliberate
+ignore = ["RUF001", "RUF002", "RUF003"]   # "…", "–", "·", "✓" in strings and comments are deliberate
