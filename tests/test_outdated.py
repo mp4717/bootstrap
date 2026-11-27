@@ -20,10 +20,9 @@ _spec.loader.exec_module(outdated)
 NOW = datetime(2026, 11, 14, 12, tzinfo=UTC)   # the made-up releases all came out at 12:00
 
 
-def pypi_page(releases: dict[str, str], requires=None, yanked=()):
+def pypi_page(releases: dict[str, str], yanked=()):
     """A PyPI answer: version -> the day it came out."""
     return json.dumps({
-        "info": {"requires_dist": requires},
         "releases": {version: [{"upload_time_iso_8601": f"{day}T12:00:00.000000Z", "yanked": version in yanked}]
                      for version, day in releases.items()},
     }).encode()
@@ -36,9 +35,7 @@ def repo(tmp_path):
 bootstrap_uv: "1.0.0"
 bootstrap_uv_installer_sha256: "{"a" * 64}"
 python_version: "3.13.1"
-bootstrap_ansible: "13.0.0"
 bootstrap_ansible_core: "2.20.0"     # what runs playbooks
-bootstrap_ansible_lint: "26.1.0"
 new_tool: "4.5.6"
 ''',
         "pyproject.toml": '''[project]
@@ -57,11 +54,8 @@ PAGES = {
     "https://pypi.org/pypi/uv/json": pypi_page({"1.0.0": "2026-01-01", "1.1.0": "2026-11-01", "1.2.0rc1": "2026-11-10",
                                                 "1.3.0": "2026-11-11"}, yanked=("1.3.0",)),
     "https://astral.sh/uv/1.1.0/install.sh": b"the installer of 1.1.0",
-    "https://pypi.org/pypi/ansible/json": pypi_page({"13.0.0": "2026-01-01", "13.1.0": "2026-08-01", "14.0.0": "2026-10-01"},
-                                                    requires=["ansible-core~=2.21.2", "something-else>=1"]),
     "https://pypi.org/pypi/ansible-core/json": pypi_page({"2.20.0": "2026-01-01", "2.20.5": "2026-09-01", "2.21.3": "2026-10-05",
                                                           "2.22.0": "2026-11-01"}),
-    "https://pypi.org/pypi/ansible-lint/json": pypi_page({"26.1.0": "2026-01-01"}),
     "https://pypi.org/pypi/ruff/json": pypi_page({"0.1.0": "2026-01-01", "0.2.0": "2026-11-07"}),
     "https://pypi.org/pypi/pytest/json": pypi_page({"9.0.0": "2026-01-01", "9.0.1": "2026-11-13"}),
 }
@@ -104,13 +98,9 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         header,
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
         "python Python, via uv 3.13.1 3.13.4 ?",
-        "ansible Python package 13.0.0 14.0.0 105 days",
-        # not 2.22.0, the latest of all, nor 2.20.5: the one the latest ansible is built for
-        "ansible-core Python package 2.20.0 2.21.3 40 days",
-        "ansible-lint Python package 26.1.0 26.1.0",   # every pin is listed; Pinned's color says whether it is behind
+        "ansible-core Python package 2.20.0 2.22.0 74 days",   # 74 days: since 2.20.5, the first release after the pin
         # the notes, below the table: they don't widen it
         "python: the latest 3.13 this uv can install",   # its minor version stays: 3.14 is not suggested
-        "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
         str(repo / "pyproject.toml"),   # one section only: no section name
         "Pin Pinned Latest Waiting",   # pyproject.toml: all Python packages, no Kind
         "ruff 0.1.0 0.2.0 7 days",
@@ -137,13 +127,6 @@ def test_a_table_with_nothing_behind_has_no_waiting_column(repo, capsys):
     assert "Pin Kind Pinned Latest Waiting" in lines(out)   # versions.yml has pins behind: its table keeps it
 
 
-@pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),
-                                            (">=2.20,<2.22", "<2.22,>=2.20")])
-def test_says_a_range_plainly(spec, said):
-    from packaging.specifiers import SpecifierSet
-    assert outdated.plain(SpecifierSet(spec)) == said
-
-
 def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsys):
     before = (repo / "versions.yml").read_text()
     code, out, _ = run(repo, capsys, "--update")
@@ -152,12 +135,11 @@ def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsy
     expected = (before.replace('bootstrap_uv: "1.0.0"', 'bootstrap_uv: "1.1.0"')
                 .replace(f'bootstrap_uv_installer_sha256: "{"a" * 64}"', f'bootstrap_uv_installer_sha256: "{digest}"')
                 .replace('python_version: "3.13.1"', 'python_version: "3.13.4"')
-                .replace('bootstrap_ansible: "13.0.0"', 'bootstrap_ansible: "14.0.0"')
-                .replace('bootstrap_ansible_core: "2.20.0"     # what runs playbooks', 'bootstrap_ansible_core: "2.21.3"     # what runs playbooks'))
+                .replace('bootstrap_ansible_core: "2.20.0"     # what runs playbooks', 'bootstrap_ansible_core: "2.22.0"     # what runs playbooks'))
     assert (repo / "versions.yml").read_text() == expected   # comments and the other lines as they were
     said = out.splitlines()
     at = said.index(f"Updated {repo / 'versions.yml'}:")   # flush left; then one line per new version
-    assert said[at + 1:at + 5] == ["  uv 1.1.0", "  python 3.13.4", "  ansible 14.0.0", "  ansible-core 2.21.3"]
+    assert said[at + 1:at + 4] == ["  uv 1.1.0", "  python 3.13.4", "  ansible-core 2.22.0"]
 
 
 def test_without_update_nothing_is_written(repo, capsys):
@@ -234,7 +216,7 @@ def test_a_listing_that_cant_be_read_fails_but_the_rest_is_still_shown(repo, cap
 def test_shows_each_lookup_while_it_runs(repo, capsys):
     shown = []
     outdated.main([], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW, progress=shown.append)
-    names = ["uv", "python", "ansible", "ansible-core", "ansible-lint", "ruff", "pytest"]   # as in versions.yml
+    names = ["uv", "python", "ansible-core", "ruff", "pytest"]   # as in versions.yml
     assert [shown.index(name) for name in names] == sorted(shown.index(name) for name in names)
 
 
@@ -242,3 +224,56 @@ def test_no_status_line_when_not_a_terminal(repo, capsys, monkeypatch):
     monkeypatch.setattr(outdated.sys.stderr, "isatty", lambda: False)
     _, _, err = run(repo, capsys)
     assert "Checking" not in err
+
+
+def galaxy_page(versions: dict[str, tuple[str, str]], next_offset=None):
+    """A Galaxy answer, newest first: version -> (the day it came out, the ansible-core it needs)."""
+    return json.dumps({
+        "data": [{"version": v, "created_at": f"{day}T12:00:00Z", "requires_ansible": needs} for v, (day, needs) in versions.items()],
+        "links": {"next": f"/next?offset={next_offset}" if next_offset else None},
+    }).encode()
+
+
+INDEX = "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index"
+GALAXY_PAGES = {
+    f"{INDEX}/community/general/versions/?limit=100": galaxy_page(
+        {"3.0.0": ("2026-11-10", ">=2.99.0"), "2.1.0rc1": ("2026-11-01", ">=2.16"), "2.0.0": ("2026-10-15", ">=2.16")}, 100),
+    "https://galaxy.ansible.com/next?offset=100": galaxy_page({"1.0.0": ("2026-01-01", ">=2.10")}),   # the second page
+    f"{INDEX}/ansible/posix/versions/?limit=100": galaxy_page({"2.0.0": ("2026-01-01", ">=2.16")}),
+}
+REQUIREMENTS = '''collections:
+  - name: community.general
+    version: "1.0.0"
+  - name: ansible.posix
+    version: "2.0.0"
+  - name: some.unpinned
+'''
+
+
+def run_collections(tmp_path, capsys, *argv):
+    requirements = tmp_path / "requirements.yml"
+    requirements.write_text(REQUIREMENTS)
+    code = outdated.main(list(argv), fetch=lambda url: GALAXY_PAGES[url], run=uv_python, now=NOW, progress=lambda _: None,
+                         steps=lambda c: c.collections(requirements, "2.22.0"))
+    return code, capsys.readouterr().out, requirements
+
+
+def test_collections_are_compared_with_the_latest_that_runs_on_the_pinned_ansible_core(tmp_path, capsys):
+    code, out, requirements = run_collections(tmp_path, capsys)
+    assert code == 0
+    assert lines(out)[:6] == [
+        str(requirements),
+        "Pin Pinned Latest Waiting",
+        "community.general 1.0.0 2.0.0 30 days",   # not 3.0.0 (a newer ansible-core) nor 2.1.0rc1 (a pre-release)
+        "ansible.posix 2.0.0 2.0.0",
+        "community.general: 3.0.0 needs a newer ansible-core than 2.22.0",
+        "Not checked (teach lib/outdated.py where their releases are)",
+    ]
+    assert "requirements.yml: some.unpinned" in lines(out)   # no version: nothing to compare
+
+
+def test_update_writes_the_newer_collection_versions(tmp_path, capsys):
+    code, out, requirements = run_collections(tmp_path, capsys, "--update")
+    assert code == 0
+    assert requirements.read_text() == REQUIREMENTS.replace('version: "1.0.0"', 'version: "2.0.0"')
+    assert f"Updated {requirements}:\n  community.general 2.0.0\n" in out

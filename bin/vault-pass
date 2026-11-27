@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# The Ansible vault passwords of a repo that builds on the toolchain, in the OS keyring (Keychain /
+# secret-tool, which setup-toolchain installs on Linux); the master copies are in Proton Pass. Each repo
+# has a vault-pass-client of its own that runs this with its name: Ansible calls that client with
+# --vault-id <id> (the "-client" name makes it pass the ID). Keyring entry: service <repo>-ansible-vault,
+# account <id>.
+#
+#   vault-pass <repo> --vault-id <id>   print the password of vault <id>
+#   vault-pass <repo> --store <id>      prompt for the password of vault <id>, save it in the keyring
+set -euo pipefail
+
+usage() { echo "Usage: vault-pass <repo> --vault-id <id> | --store <id>" >&2; exit 2; }
+[[ $# -eq 3 && -n "$1" && -n "$3" ]] || usage
+service="$1-ansible-vault"
+label="$1 Ansible vault ($3)"
+
+store() {   # store <id>
+  local id="$1" pw pw2
+  case "$(uname -s)" in
+    # security asks for the password itself, twice, on the terminal (it reads the terminal, not a
+    # pipe), so it is never in an argument (ps) or a pipe: -w last and without a value
+    Darwin) echo "Paste the password of vault '$id' from Proton Pass, twice:" >&2
+            security add-generic-password -U -a "$id" -s "$service" -l "$label" -w ;;
+    Linux)  read -rsp "Password of vault '$id' (from Proton Pass): " pw; echo >&2
+            read -rsp "Repeat: " pw2; echo >&2
+            [[ -n "$pw" ]] || { echo "Empty password, nothing stored." >&2; exit 1; }
+            [[ "$pw" == "$pw2" ]] || { echo "Passwords differ, nothing stored." >&2; exit 1; }
+            # printf is a builtin: the password is not in ps
+            printf '%s' "$pw" | secret-tool store --label="$label" service "$service" account "$id" ;;
+    *)      echo "Unsupported OS: $(uname -s)" >&2; exit 1 ;;
+  esac
+  echo "Stored in the keyring as '$service' / '$id'." >&2
+}
+
+keyring() {   # keyring <account>: print its stored password (a function: bash 3.2 can't parse a case inside $(…))
+  case "$(uname -s)" in
+    Darwin) security find-generic-password -a "$1" -s "$service" -w 2>/dev/null ;;
+    Linux)  secret-tool lookup service "$service" account "$1" 2>/dev/null ;;
+    *)      echo "Unsupported OS: $(uname -s)" >&2; return 1 ;;
+  esac
+}
+
+lookup() {   # lookup <id>
+  local id="$1" pw
+  # an empty entry counts as missing: the caller then offers --store again
+  pw="$(keyring "$id")" && [[ -n "$pw" ]] && printf '%s\n' "$pw" || {
+    echo "No vault password for '$id' in the keyring ('$service'); store it with the repo's vault-pass-client --store $id" >&2
+    return 1
+  }
+}
+
+case "$2" in
+  --vault-id) lookup "$3" ;;
+  --store)    store "$3" ;;
+  *)          usage ;;
+esac

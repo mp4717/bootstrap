@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The base tools for this user (macOS, Ubuntu, Fedora), at the versions pinned in versions.yml: uv,
-# Python as python / python3, Ansible (with ansible-core and ansible-lint), and ~/.local/bin on PATH.
+# Python as python / python3, ansible-core, and ~/.local/bin on PATH. Only what every repo that builds
+# on it needs to run: collections and ansible-lint are not installed here.
 # Needs nothing else: the repos that build on it run it first. Safe to run again: every step checks
 # first and only acts when needed.
 #
@@ -12,17 +13,11 @@ cd "$repo"
 [[ $# -eq 0 ]] || { echo 'Usage: setup-toolchain' >&2; exit 2; }
 
 versions=versions.yml
-pin() {   # pin <name>: its version from $versions (one line each:  name: "version")
-  local v
-  v="$(sed -n "s/^$1: *\"\([^\"]*\)\".*/\1/p" "$versions")"
-  [[ -n "$v" ]] || { echo "No pinned version '$1' in $versions" >&2; exit 1; }
-  echo "$v"
-}
+# shellcheck source=../lib/pins.sh
+source "$repo/lib/pins.sh"
 UV_VERSION="$(pin bootstrap_uv)"
 UV_INSTALLER_SHA256="$(pin bootstrap_uv_installer_sha256)"
-ANSIBLE_VERSION="$(pin bootstrap_ansible)"
 ANSIBLE_CORE_VERSION="$(pin bootstrap_ansible_core)"
-ANSIBLE_LINT_VERSION="$(pin bootstrap_ansible_lint)"
 PYTHON_VERSION="$(pin python_version)"
 export PATH="$HOME/.local/bin:$PATH"
 os="$(uname -s)"
@@ -92,20 +87,23 @@ if [[ "$have_python" != "$PYTHON_VERSION" ]]; then
 fi
 ok Python "$PYTHON_VERSION" "$HOME/.local/bin/python3"
 
-# 4. Ansible + ansible-core + ansible-lint on that Python, pinned
-want="$ANSIBLE_VERSION $ANSIBLE_CORE_VERSION $ANSIBLE_LINT_VERSION $PYTHON_VERSION"
-have="$("$(uv tool dir 2>/dev/null)/ansible/bin/python" -c \
-  'import importlib.metadata as m, platform; print(*(m.version(p) for p in ("ansible", "ansible-core", "ansible-lint")), platform.python_version())' 2>/dev/null || true)"
+# 4. ansible-core on that Python, pinned
+tools="$(uv tool dir)"
+# The toolchain used to install the whole ansible package (every collection) with ansible-lint, as the uv
+# tool "ansible": it holds the same commands, so it goes first
+if [[ -d "$tools/ansible" ]]; then
+  say "Removing the ansible package (ansible-core replaces it)"
+  uv tool uninstall ansible
+fi
+want="$ANSIBLE_CORE_VERSION $PYTHON_VERSION"
+have="$("$tools/ansible-core/bin/python" -c \
+  'import importlib.metadata as m, platform; print(m.version("ansible-core"), platform.python_version())' 2>/dev/null || true)"
 # On the same Python as python3 (a new pin reinstalls it)
 if [[ "$have" != "$want" ]]; then
-  say "Installing Ansible $ANSIBLE_VERSION (core $ANSIBLE_CORE_VERSION, lint $ANSIBLE_LINT_VERSION)"
-  uv tool install --force --managed-python --python "$PYTHON_VERSION" \
-    --with "ansible-core==$ANSIBLE_CORE_VERSION" \
-    --with "ansible-lint==$ANSIBLE_LINT_VERSION" \
-    --with-executables-from ansible-core,ansible-lint "ansible==$ANSIBLE_VERSION"
+  say "Installing ansible-core $ANSIBLE_CORE_VERSION"
+  uv tool install --force --managed-python --python "$PYTHON_VERSION" "ansible-core==$ANSIBLE_CORE_VERSION"
 fi
-ok Ansible "$ANSIBLE_VERSION" "$(command -v ansible || echo "$(uv tool dir)/ansible")" \
-  "core $ANSIBLE_CORE_VERSION · lint $ANSIBLE_LINT_VERSION"
+ok Ansible "$ANSIBLE_CORE_VERSION" "$(command -v ansible || echo "$tools/ansible-core")" "ansible-core"
 
 # 5. ~/.local/bin on PATH (Python, uv's tools): a new login shell may not search it
 # (zsh on macOS). Then that shell's profile file gets one line for it, once.

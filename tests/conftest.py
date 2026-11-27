@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def run_toolchain(tmp_path):
     checkout = tmp_path / "toolchain"
-    for name in ("bin/setup-toolchain", "versions.yml"):   # nothing else: the script needs no other repo
+    for name in ("bin/setup-toolchain", "lib/pins.sh", "versions.yml"):   # nothing else: the script needs no other repo
         dest = checkout / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, dest)
@@ -23,9 +23,9 @@ def run_toolchain(tmp_path):
     def pin(name):
         return re.search(rf'^{name}: "([^"]+)"', versions, re.MULTILINE).group(1)
 
-    # uv's tool folder, with the Python of its Ansible: answers the version question with the pins
+    # uv's tool folder, with the Python of its ansible-core: answers the version question with the pins
     tools = tmp_path / "tools"
-    python = tools / "ansible/bin/python"
+    python = tools / "ansible-core/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text('#!/bin/bash\nprintf "%s\\n" "$TOOLCHAIN_TEST_PINNED"\n')
     python.chmod(0o755)
@@ -35,7 +35,8 @@ def run_toolchain(tmp_path):
     binaries.mkdir(parents=True)
     for name, script in {
         "uv": ('case "$*" in "tool dir") echo "$TOOLCHAIN_TEST_TOOLS" ;; "--version") echo "uv $TOOLCHAIN_TEST_UV_VERSION" ;;'
-               ' "python install "*) echo "$*" >> "$TOOLCHAIN_TEST_UV_LOG" ;; *) exit 9 ;; esac'),
+               ' "python install "*|"tool install "*|"tool uninstall "*) echo "$*" >> "$TOOLCHAIN_TEST_UV_LOG" ;;'
+               ' *) exit 9 ;; esac'),
         "uname": 'echo Darwin',
     }.items():
         path = binaries / name
@@ -61,8 +62,7 @@ def run_toolchain(tmp_path):
             "TOOLCHAIN_TEST_TOOLS": str(tools),
             "TOOLCHAIN_TEST_UV_LOG": str(uv_log),
             "TOOLCHAIN_TEST_UV_VERSION": pin("bootstrap_uv"),
-            "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in (
-                "bootstrap_ansible", "bootstrap_ansible_core", "bootstrap_ansible_lint", "python_version")),
+            "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in ("bootstrap_ansible_core", "python_version")),
         }
         result = subprocess.run(["/bin/bash", str(checkout / "bin/setup-toolchain")], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, check=False)
@@ -70,6 +70,7 @@ def run_toolchain(tmp_path):
         return result
 
     run.home = home
+    run.tools = tools
     run.python_version = pin("python_version")
     run.uv_version = pin("bootstrap_uv")
     run.checkout = checkout

@@ -7,7 +7,7 @@ PATH_LINES = ('# Added by setup-toolchain: uv, Python and the tools they install
 def test_runs_without_any_other_repo(run_toolchain):
     result = run_toolchain()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert sorted(p.name for p in run_toolchain.checkout.iterdir()) == ["bin", "versions.yml"]
+    assert sorted(p.name for p in run_toolchain.checkout.iterdir()) == ["bin", "lib", "versions.yml"]
 
 
 def test_puts_the_pinned_python_on_path(run_toolchain):
@@ -38,7 +38,24 @@ def test_says_where_ansible_is(run_toolchain):
     ansible.chmod(0o755)
     result = run_toolchain()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert re.search(r"^✓ Ansible +\S+ +~/\.local/bin/ansible  core \S+ · lint \S+$", result.stdout, re.MULTILINE)
+    assert re.search(r"^✓ Ansible +\S+ +~/\.local/bin/ansible  ansible-core$", result.stdout, re.MULTILINE)
+
+
+def test_installs_only_ansible_core_when_another_is_found(run_toolchain):
+    (run_toolchain.tools / "ansible-core/bin/python").write_text("#!/bin/bash\necho 2.0.0 3.13.0\n")
+    result = run_toolchain()
+    assert result.returncode == 0, result.stdout + result.stderr
+    pinned = re.search(r'^bootstrap_ansible_core: "([^"]+)"', (run_toolchain.checkout / "versions.yml").read_text(), re.MULTILINE)[1]
+    assert run_toolchain.uv[-1] == (f"tool install --force --managed-python --python {run_toolchain.python_version} "
+                                    f"ansible-core=={pinned}")
+
+
+def test_removes_the_whole_ansible_package_it_used_to_install(run_toolchain):
+    (run_toolchain.tools / "ansible/bin").mkdir(parents=True)   # every collection and ansible-lint, as the uv tool "ansible"
+    result = run_toolchain()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "tool uninstall ansible" in run_toolchain.uv
+    assert "→ Removing the ansible package (ansible-core replaces it)" in result.stdout
 
 
 def test_adds_path_once(run_toolchain):

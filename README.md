@@ -1,10 +1,12 @@
 # toolchain
 
-The base tools for a user on macOS, Ubuntu or Fedora, at pinned versions:
+The minimum the repos that build on it need to run, for a user on macOS, Ubuntu or Fedora, at pinned versions:
 
 - **uv**, from its official installer, checked against a pinned SHA-256
 - **Python**, uv-managed, as `python` / `python3` in `~/.local/bin`
-- **Ansible**, with ansible-core and ansible-lint, in their own uv tool environment on that Python
+- **ansible-core**, in its own uv tool environment on that Python: no collections (a repo that needs
+  some installs them itself, pinned) and no tools for working on the repos (ansible-lint: the
+  machines repo's)
 - `~/.local/bin` on the login shell's PATH (one line in its profile file, added once)
 
 ```bash
@@ -19,7 +21,13 @@ Safe to run again: every step checks first and only acts when needed. Linux also
 
 They expect this repo next to their own clone, as `../toolchain`, clone it there when it is missing,
 and run `bin/setup-toolchain` first. They read their uv and Python versions from `versions.yml`
-here instead of pinning them again.
+here instead of pinning them again. They also use:
+
+- `bin/vault-pass <repo> --vault-id <id>` (or `--store <id>`): their Ansible vault passwords in the
+  OS keyring. Each repo has a one-line `vault-pass-client` that runs it with its name, for Ansible.
+- `lib/pins.sh`: `pin <name> <file>` reads a pin of a versions.yml with plain bash.
+- `lib/outdated.py`: the lookups (PyPI, GitHub, Ansible Galaxy) and the report of their own
+  `*-outdated` commands.
 
 ## Changing a pin
 

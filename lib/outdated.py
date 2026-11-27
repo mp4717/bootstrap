@@ -2,15 +2,15 @@
 
 Run by bin/toolchain-outdated for this repo's pins:
 
-  versions.yml     PyPI (Ansible and its parts; uv's version list), uv (the Python it can install)
+  versions.yml     PyPI (ansible-core; uv's version list), uv (the Python it can install)
   pyproject.toml   PyPI (the tests' dev group)
 
 Other repos that build on the toolchain import this module for their own pins: Checker looks them
-up, main() prints the report. Pre-releases and yanked releases don't count. "Waiting" is the time
+up (also an Ansible requirements.yml's collections, on Galaxy), main() prints the report. Pre-releases and yanked releases don't count. "Waiting" is the time
 since the first release newer than the pin came out. Changes nothing, except with --update: then
 it writes what Checker.update() recorded: here the newer versions and uv's installer checksum into
 versions.yml, and the newer == pins into pyproject.toml (then uv lock; a range is left to be changed
-by hand). Lines a repo records with Checker.paste are printed to paste by hand. An entry
+by hand), and the newer collection versions into a requirements.yml. Lines a repo records with Checker.paste are printed to paste by hand. An entry
 of versions.yml that looks like a version and isn't checked is reported as not checked, so a new
 pin can't be forgotten.
 """
@@ -51,6 +51,7 @@ PACKAGE = "Python package"   # from PyPI
 RELEASE = "GitHub release"
 PYTHON_ITSELF = "Python, via uv"   # the builds uv downloads
 UV_INSTALLER = "astral.sh installer"   # uv: a program, installed by its own installer; PyPI only lists its versions
+GALAXY = "https://galaxy.ansible.com"
 
 VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: checked, or listed as not checked
 
@@ -90,21 +91,34 @@ def _stable(text: str) -> Version | None:
     return None if version.is_prerelease or version.is_devrelease else version
 
 
-def pypi(name: str, fetch: Fetch) -> tuple[list[Release], list[str]]:
-    """The project's stable releases, and what its latest one requires."""
+def pypi(name: str, fetch: Fetch) -> list[Release]:
+    """The project's stable releases."""
     data = json.loads(fetch(f"https://pypi.org/pypi/{name}/json"))
     releases = []
     for text, files in data["releases"].items():
         files = [f for f in files if not f["yanked"]]
         if files and (version := _stable(text)):
             releases.append((version, min(datetime.fromisoformat(f["upload_time_iso_8601"]) for f in files), text))
-    return releases, data["info"].get("requires_dist") or []
+    return releases
 
 
 def github(repo: str, fetch: Fetch) -> list[Release]:
     data = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=100"))
     return [(version, datetime.fromisoformat(r["published_at"]), r["tag_name"])
             for r in data if not r["draft"] and not r["prerelease"] and (version := _stable(r["tag_name"]))]
+
+
+def galaxy(name: str, fetch: Fetch) -> list[tuple[Release, SpecifierSet]]:
+    """A collection's stable releases on Ansible Galaxy, each with the ansible-core versions it runs on."""
+    namespace, collection = name.split(".")
+    url = f"{GALAXY}/api/v3/plugin/ansible/content/published/collections/index/{namespace}/{collection}/versions/?limit=100"
+    releases = []
+    while url:   # newest first, a page of 100 at a time
+        page = json.loads(fetch(url))
+        releases += [((version, datetime.fromisoformat(v["created_at"]), v["version"]), SpecifierSet(v.get("requires_ansible") or ""))
+                     for v in page["data"] if (version := _stable(v["version"]))]
+        url = page["links"]["next"] and GALAXY + page["links"]["next"]
+    return releases
 
 
 def newest(releases: list[Release], allowed: SpecifierSet | None = None) -> Release | None:
@@ -127,16 +141,6 @@ def tilde(text: str | Path) -> str:
     return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
 
 
-def plain(spec: SpecifierSet) -> str:
-    """A range as people say it: ~=2.22.0 is 2.22.x, ~=2.21.2 is 2.21.x from 2.21.2; other ranges as written."""
-    specs = list(spec)
-    if len(specs) != 1 or specs[0].operator != "~=":
-        return str(spec)
-    parts = specs[0].version.split(".")
-    said = ".".join([*parts[:-2], parts[-2], "x"])
-    return said if parts[-1] == "0" else f"{said} from {specs[0].version}"
-
-
 def set_pins(path: Path, values: dict[str, str]) -> None:
     """Write new values into a versions.yml: only the quoted value on each `name: "…"` line changes."""
     text = path.read_text()
@@ -152,6 +156,20 @@ def set_requirements(path: Path, values: dict[str, str]) -> None:
     for old, new in values.items():
         assert text.count(f'"{old}"') == 1, f"{old} not once in {path}"
         text = text.replace(f'"{old}"', f'"{new}"')
+    path.write_text(text)
+
+
+# A collection in an Ansible requirements.yml, as Checker.collections reads it (and set_collections writes it)
+COLLECTION = re.compile(r'^  - name: ([\w.]+)\n    version: "([^"]+)"', re.MULTILINE)
+
+
+def set_collections(path: Path, values: dict[str, str]) -> None:
+    """Write new versions into an Ansible requirements.yml: only the quoted version of each collection changes."""
+    text = path.read_text()
+    for name, version in values.items():
+        text, found = re.subn(rf'^(  - name: {re.escape(name)}\n    version: ")[^"]*(")', rf"\g<1>{version}\g<2>", text,
+                              count=1, flags=re.MULTILINE)
+        assert found, f"{name} not in {path}"
     path.write_text(text)
 
 
@@ -222,7 +240,7 @@ class Checker:
         req = Requirement(text)
 
         def lookup() -> None:
-            releases, _ = pypi(req.name, self.fetch)
+            releases = pypi(req.name, self.fetch)
             specs = list(req.specifier)
             pin = Pin(group, req.name, "", str(req.specifier).removeprefix("=="))
             if len(specs) == 1 and specs[0].operator == "==" and "*" not in specs[0].version:
@@ -242,6 +260,32 @@ class Checker:
 
         self.look(text, req.name, lookup)
 
+    def collections(self, path: Path, ansible_core: str) -> None:
+        """The collections of an Ansible requirements.yml (each as  - name: <ns.name> / version: "<version>"),
+        compared with the latest release that runs on `ansible_core`; --update moves them. The file's path is
+        the heading. An entry it can't read that way is reported as not checked."""
+        text = path.read_text()
+        group, core = str(path), Version(ansible_core)
+        for name, pinned in COLLECTION.findall(text):
+
+            def lookup(name: str = name, pinned: str = pinned) -> None:
+                releases = galaxy(name, self.fetch)
+                fits = [release for release, runs_on in releases if runs_on.contains(core, prereleases=True)]
+                pin = Pin(group, name, "", pinned)
+                if latest := newest(fits):
+                    pin.latest = latest[2]
+                if (any_core := newest([release for release, _ in releases])) and (not latest or any_core[0] > latest[0]):
+                    pin.note = f"{any_core[2]} needs a newer ansible-core than {ansible_core}"
+                if found := newer(fits, pinned):
+                    pin.behind, pin.since = True, found[1]
+                    self.update(path, name, found[0][2], f"{name} {found[0][2]}")
+                self.add(pin)
+
+            self.look(name, name, lookup)
+        self.finish(group)
+        listed = {name for name, _ in COLLECTION.findall(text)}
+        self.unchecked += [f"{path.name}: {name}" for name in re.findall(r"^  - name: (\S+)", text, re.MULTILINE) if name not in listed]
+
     def pyproject(self, path: Path) -> None:
         """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
         name), build-system. The heading is the file's path, with the section when the file has more than one."""
@@ -258,8 +302,7 @@ class Checker:
 
 
 # This repo's pins
-PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible": "ansible", "bootstrap_ansible_core": "ansible-core",
-        "bootstrap_ansible_lint": "ansible-lint"}
+PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible_core": "ansible-core"}
 PYTHON = "python_version"
 
 
@@ -267,22 +310,13 @@ def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
         setup = str(repo / "versions.yml")   # the group's heading: the file's full path
-        ansible_requires: list[str] = []
-        ansible_latest = ""
 
         def versions_pypi(entry: str, project: str) -> None:
-            nonlocal ansible_requires, ansible_latest
-            releases, requires = pypi(project, c.fetch)
-            allowed, note = None, ""
-            if project == "ansible":
-                ansible_requires, ansible_latest = requires, max(releases)[2] if releases else ""
-            if project == "ansible-core":   # the one the latest ansible is built for, not the latest of all
-                spec = next((Requirement(r).specifier for r in ansible_requires if Requirement(r).name == "ansible-core"), None)
-                allowed, note = spec, f"fits ansible {ansible_latest} ({plain(spec)})" if spec else ""
-            pin = Pin(setup, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], note=note, where=entry)
+            releases = pypi(project, c.fetch)
+            pin = Pin(setup, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], where=entry)
             c.add(pin)
-            pin.latest = latest[2] if (latest := newest(releases, allowed)) else ""
-            if found := newer(releases, tools[entry], allowed):
+            pin.latest = latest[2] if (latest := newest(releases)) else ""
+            if found := newer(releases, tools[entry]):
                 (_, _, latest), pin.since = found
                 pin.behind = True
                 c.update(repo / "versions.yml", entry, latest, f"{project} {latest}")
@@ -301,14 +335,13 @@ def toolchain_steps(repo: Path) -> Steps:
                 c.update(repo / "versions.yml", PYTHON, pin.latest, f"python {pin.latest}")
             c.add(pin)
 
-        # uv, the Python it installs, then Ansible on that Python (ansible before ansible-core: its requirement)
+        # uv, the Python it installs, then ansible-core on that Python
         if "bootstrap_uv" in tools:
             c.look("bootstrap_uv", "uv", lambda: versions_pypi("bootstrap_uv", "uv"))
         if PYTHON in tools:
             c.look(PYTHON, "python", versions_python)
-        for entry in ("bootstrap_ansible", "bootstrap_ansible_core", "bootstrap_ansible_lint"):
-            if entry in tools:
-                c.look(entry, PYPI[entry], lambda entry=entry: versions_pypi(entry, PYPI[entry]))
+        if "bootstrap_ansible_core" in tools:
+            c.look("bootstrap_ansible_core", "ansible-core", lambda: versions_pypi("bootstrap_ansible_core", "ansible-core"))
         c.finish(setup, order=list(tools))   # in the order of the file
         c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
         c.pyproject(repo / "pyproject.toml")
@@ -324,7 +357,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     prog/update_prog/steps/source: another repo's report command, the command that writes its pins (it passes
     --update), its pins (Checker calls), and the file to teach about new pins."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
-    parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml")
+    parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml and pyproject.toml")
     args = parser.parse_args(argv)
     now = now or datetime.now(UTC)
     steps = steps or toolchain_steps(repo or Path(__file__).resolve().parents[1])
@@ -382,11 +415,13 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         for line in c.unchecked:
             out.print(Text(f"  {line}"), soft_wrap=True)
         out.print()
-    if args.update and not c.failed:   # all or nothing: never a new ansible next to an old ansible-core
+    if args.update and not c.failed:   # all or nothing: never one pin moved while another couldn't be checked
         for path, changes in c.updates.items():
             if path.suffix == ".toml":   # a pyproject.toml: its requirements as written, then its lock file
                 set_requirements(path, {entry: value for entry, value, _ in changes})
                 c.run(["uv", "lock", "--project", str(path.parent)])
+            elif path.name == "requirements.yml":   # an Ansible requirements.yml: its collections' versions
+                set_collections(path, {entry: value for entry, value, _ in changes})
             else:
                 set_pins(path, {entry: value for entry, value, _ in changes})
             out.print(Text(f"Updated {tilde(path)}:", style="green"), soft_wrap=True)   # as the blocks above: items below it
