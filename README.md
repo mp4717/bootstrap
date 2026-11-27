@@ -26,23 +26,27 @@ here instead of pinning them again. They also use:
 - `bin/vault-pass <repo> --vault-id <id>` (or `--store <id>`): their Ansible vault passwords in the
   OS keyring. Each repo has a one-line `vault-pass-client` that runs it with its name, for Ansible.
 - `lib/pins.sh`: `pin <name> <file>` reads a pin of a versions.yml with plain bash.
-- `src/toolchain/outdated.py`: the lookups (PyPI, GitHub, Ansible Galaxy) and the report of their own
-  `*-outdated` commands.
+- the `toolchain` package (`src/toolchain`): the engine of their own `*-outdated` commands. Each declares
+  its files and where each pin is published (`toolchain.pins`: PyPI, GitHub, the Pythons uv can install,
+  Ansible Galaxy for a `requirements.yml`; where new checksums come from) and calls `toolchain.engine.main`,
+  as `bin/toolchain-outdated.py` does for the toolchain's own pins. (`src/toolchain/outdated.py`, the
+  engine before it, stays until they have moved.)
 
 ## Changing a pin
 
-`bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`) and which are behind
-their latest release. `bin/toolchain-update` writes the newer versions: into `versions.yml`,
-with uv's installer checksum (one script for every platform), and into `pyproject.toml`, then runs
-`uv lock`. It writes nothing if a lookup failed. Check with `git diff`, run `bin/setup-toolchain` and
-`bin/toolchain-test`, commit, then run `bin/setup-toolchain` on the other machines.
+`bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`; where each is published:
+`bin/toolchain-outdated.py`) and which are behind their latest release. `bin/toolchain-update` writes the
+newer versions: into `versions.yml`, with uv's installer checksum (one script for every platform), and
+into `pyproject.toml`, then runs `uv lock`. It writes nothing if a lookup failed. Check with `git diff`,
+run `bin/setup-toolchain` and `bin/toolchain-test`, commit, then run `bin/setup-toolchain` on the other
+machines.
 
 ## Development
 
 ```bash
 bin/toolchain-test    # the tests (fake uv and shells; nothing is downloaded)
 bin/toolchain-lint    # ruff
-bin/toolchain-outdated   # pins behind their latest release; src/toolchain/outdated.py, also used by repos that build on this
+bin/toolchain-outdated   # pins behind their latest release: bin/toolchain-outdated.py's table, toolchain.engine's report
 bin/toolchain-update     # writes the newer versions into versions.yml and pyproject.toml
 git config core.hooksPath githooks   # both before every commit
 ```
