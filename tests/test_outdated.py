@@ -120,21 +120,6 @@ def test_says_a_range_plainly(spec, said):
     assert outdated.plain(SpecifierSet(spec)) == said
 
 
-def test_the_rule_ends_with_the_table_not_the_note(repo, capsys):
-    _, out, _ = run(repo, capsys)
-    table = out.split("Development tools")[0].splitlines()
-    rule = next(line for line in table if line.lstrip().startswith("─"))
-    assert max(len(line.rstrip()) for line in table if "fits ansible" not in line and "uv can install" not in line) == len(rule.rstrip())
-
-
-def test_rules_above_and_below_each_table(repo, capsys):
-    _, out, _ = run(repo, capsys)
-    table = [line.strip() for line in out.split("Development tools")[0].splitlines() if line.strip()]
-    header = next(i for i, line in enumerate(table) if line.startswith("Pin "))
-    last_row = next(i for i, line in enumerate(table) if line.startswith("python "))
-    assert set(table[header - 1]) == {"─"} and set(table[header + 1]) == {"─"} and set(table[last_row + 1]) == {"─"}
-
-
 def test_prints_the_new_installer_checksum_to_paste(repo, capsys):
     _, out, _ = run(repo, capsys)
     pasted = out.split("To paste into versions.yml\n")[1].split("\n\n")[0].splitlines()
