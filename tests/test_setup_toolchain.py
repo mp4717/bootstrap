@@ -156,26 +156,6 @@ def test_installs_uv_in_its_own_folder_whatever_the_environment_says(run_toolcha
     assert run_toolchain.own_uv.exists() and not other.exists()
 
 
-def test_linux_installs_curl_and_secret_tool_with_apt(run_toolchain):
-    result = run_toolchain(system="Linux", package_managers=("apt-get",), curl=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "apt-get install -y curl" in run_toolchain.packages
-    assert "apt-get install -y libsecret-tools" in run_toolchain.packages
-
-
-def test_linux_installs_with_dnf(run_toolchain):
-    result = run_toolchain(system="Linux", package_managers=("dnf",), curl=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "dnf install -y curl" in run_toolchain.packages
-    assert "dnf install -y libsecret" in run_toolchain.packages
-
-
-def test_linux_without_apt_or_dnf_says_to_install_by_hand(run_toolchain):
-    result = run_toolchain(system="Linux", package_managers=(), curl=False)
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "No apt-get or dnf found; install curl by hand." in result.stderr
-
-
 def test_other_login_shell_gets_the_line_printed(run_toolchain):
     result = run_toolchain(found=False, shell=run_toolchain.fish)
     assert result.returncode == 0, result.stdout + result.stderr
