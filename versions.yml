@@ -6,7 +6,7 @@
 # uv, installed by setup-toolchain where there is none (it then installs Python and Ansible).
 # A uv from elsewhere (Homebrew) is kept; setup-toolchain says when its version differs.
 bootstrap_uv: "0.13.8"
-# SHA-256 of that version's installer (one script for every platform); toolchain-outdated --update
+# SHA-256 of that version's installer (one script for every platform); toolchain-update
 # writes it with bootstrap_uv. By hand: curl -LsSf https://astral.sh/uv/<version>/install.sh | shasum -a 256
 # setup-toolchain refuses an installer that differs. The installer in turn carries the SHA-256 of every
 # uv download of its version and checks what it fetches (with sha256sum; without it, it skips the check).
