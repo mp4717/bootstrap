@@ -381,7 +381,10 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                 c.run(["uv", "lock", "--project", str(path.parent)])
             else:
                 set_pins(path, {entry: value for entry, value, _ in changes})
-            out.print(Text(f" Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="green"), soft_wrap=True)
+            out.print(Text(f"Updated {path}:", style="green"), soft_wrap=True)   # as the blocks above: items below it
+            for _, _, said in changes:
+                if said:   # "" for a checksum
+                    out.print(Text(f"  {said}", style="green"))
     elif c.updates and not args.update:   # one line for every file it writes; one space: in line with the tables
         out.print(Text.assemble(" ", ("To update: ", "dim"), update_prog))
     if c.failed:

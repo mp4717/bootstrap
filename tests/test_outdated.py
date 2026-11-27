@@ -137,7 +137,9 @@ def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsy
                 .replace('bootstrap_ansible: "13.0.0"', 'bootstrap_ansible: "14.0.0"')
                 .replace('bootstrap_ansible_core: "2.20.0"     # what runs playbooks', 'bootstrap_ansible_core: "2.21.3"     # what runs playbooks'))
     assert (repo / "versions.yml").read_text() == expected   # comments and the other lines as they were
-    assert f"Updated {repo / 'versions.yml'}: uv 1.1.0, python 3.13.4, ansible 14.0.0, ansible-core 2.21.3" in " ".join(out.split())
+    said = out.splitlines()
+    at = said.index(f"Updated {repo / 'versions.yml'}:")   # flush left; then one line per new version
+    assert said[at + 1:at + 5] == ["  uv 1.1.0", "  python 3.13.4", "  ansible 14.0.0", "  ansible-core 2.21.3"]
 
 
 def test_without_update_nothing_is_written(repo, capsys):
@@ -151,7 +153,7 @@ def test_without_update_nothing_is_written(repo, capsys):
 def test_with_update_no_table_says_how_to_update(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
     assert not any(line.startswith("To update:") for line in lines(out))   # done: it says what it updated
-    assert lines(out)[-1] == f"Updated {repo / 'pyproject.toml'}: ruff 0.2.0, pytest 9.0.1"
+    assert [line.rstrip() for line in out.splitlines()][-3:] == [f"Updated {repo / 'pyproject.toml'}:", "  ruff 0.2.0", "  pytest 9.0.1"]
 
 
 def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
@@ -160,7 +162,7 @@ def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
     assert (repo / "pyproject.toml").read_text() == before.replace("ruff==0.1.0", "ruff==0.2.0").replace("pytest==9.0.0", "pytest==9.0.1")
     assert LOCKED == [["uv", "lock", "--project", str(repo)]]
-    assert f"Updated {repo / 'pyproject.toml'}: ruff 0.2.0, pytest 9.0.1" in " ".join(out.split())
+    assert f"Updated {repo / 'pyproject.toml'}:\n  ruff 0.2.0\n  pytest 9.0.1\n" in out
 
 
 def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):
