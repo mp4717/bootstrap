@@ -279,9 +279,9 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         if not b.behind:
             return Text("")
         if b.since is None:
-            return Text("?", style="dim")
+            return Text("?")
         days = (now - b.since).days
-        return Text(f"{days} day" + ("" if days == 1 else "s"), style="yellow" if days > 30 else "")
+        return Text(f"{days} day" + ("" if days == 1 else "s"))
 
     def table(group: str, members: list[Pin]) -> None:
         if not members:
@@ -291,7 +291,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         out.print(Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")))
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
-            t.add_column(header, no_wrap=True)
+            t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
         for b in members:
             # Pinned's color says it: green up to date, yellow behind
             t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned, style="yellow" if b.behind else "green"),
