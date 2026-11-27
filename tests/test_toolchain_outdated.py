@@ -225,6 +225,6 @@ def test_shows_each_lookup_while_it_runs(repo, capsys):
 
 
 def test_no_status_line_when_not_a_terminal(repo, capsys, monkeypatch):
-    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
-    _, _, err = run(repo, capsys)
-    assert "Checking" not in err
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)   # the status line is drawn on stdout
+    _, out, _ = run(repo, capsys)
+    assert "Checking" not in out
