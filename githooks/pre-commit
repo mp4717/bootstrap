@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Before every commit: toolchain-lint and toolchain-test. Turn on once: git config core.hooksPath githooks
+# Skip once: git commit --no-verify
+set -euo pipefail
+repo="$(git rev-parse --show-toplevel)"
+"$repo/bin/toolchain-lint"
+"$repo/bin/toolchain-test" -q

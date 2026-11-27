@@ -1,0 +1,21 @@
+# Pinned versions of the toolchain: the same on every machine. bin/setup-toolchain reads them with plain
+# bash, before Ansible exists: keep each on one line, as  name: "version"
+# Repos that build on the toolchain read this file too (as ../toolchain/versions.yml) instead of
+# pinning these again.
+
+# uv, installed by setup-toolchain where there is none (it then installs Python and Ansible).
+# A uv from elsewhere (Homebrew) is kept; setup-toolchain says when its version differs.
+bootstrap_uv: "0.13.8"
+# SHA-256 of that version's installer; change it with bootstrap_uv:
+#   curl -LsSf https://astral.sh/uv/<version>/install.sh | shasum -a 256
+# setup-toolchain refuses an installer that differs. The installer in turn carries the SHA-256 of every
+# uv download of its version and checks what it fetches (with sha256sum; without it, it skips the check).
+bootstrap_uv_installer_sha256: "4d8fa56e00f16b66feecacbd943773c61d61ab768b13856de350d86fd8740e2f"
+
+# Ansible itself, installed by setup-toolchain with uv
+bootstrap_ansible: "14.6.0"
+bootstrap_ansible_core: "2.21.6"     # what runs playbooks
+bootstrap_ansible_lint: "26.11.0"     # same environment, so it checks against this ansible-core
+
+# Python: python / python3 for the user and Ansible's, uv-managed (downloaded if missing)
+python_version: "3.13.18"

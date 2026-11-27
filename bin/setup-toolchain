@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# The base tools for this user (macOS, Ubuntu, Fedora), at the versions pinned in versions.yml: uv,
+# Python as python / python3, Ansible (with ansible-core and ansible-lint), and ~/.local/bin on PATH.
+# Needs nothing else: the repos that build on it run it first. Safe to run again: every step checks
+# first and only acts when needed.
+#
+#   bin/setup-toolchain
+set -euo pipefail
+
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+cd "$repo"
+[[ $# -eq 0 ]] || { echo 'Usage: setup-toolchain' >&2; exit 2; }
+
+versions=versions.yml
+pin() {   # pin <name>: its version from $versions (one line each:  name: "version")
+  local v
+  v="$(sed -n "s/^$1: *\"\([^\"]*\)\".*/\1/p" "$versions")"
+  [[ -n "$v" ]] || { echo "No pinned version '$1' in $versions" >&2; exit 1; }
+  echo "$v"
+}
+UV_VERSION="$(pin bootstrap_uv)"
+UV_INSTALLER_SHA256="$(pin bootstrap_uv_installer_sha256)"
+ANSIBLE_VERSION="$(pin bootstrap_ansible)"
+ANSIBLE_CORE_VERSION="$(pin bootstrap_ansible_core)"
+ANSIBLE_LINT_VERSION="$(pin bootstrap_ansible_lint)"
+PYTHON_VERSION="$(pin python_version)"
+export PATH="$HOME/.local/bin:$PATH"
+os="$(uname -s)"
+login_user="${USER:-$(id -un)}"   # unset in some su / non-login shells
+
+# Output: one row per tool (✓ name version where  details); a line of its own only for what changes
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then green=$'\e[32m' yellow=$'\e[33m' dim=$'\e[2m' reset=$'\e[0m'
+else green='' yellow='' dim='' reset=''; fi
+say() { printf '→ %s\n' "$*"; }
+tilde() { if [[ "$1" == "$HOME"/* ]]; then echo "~${1#"$HOME"}"; else echo "$1"; fi; }
+row() {   # row <mark> <name> <version> <where> [details]
+  printf '%s %-8s %-9s %s%s\n' "$1" "$2" "$3" "$(tilde "$4")" "${5:+  ${dim}$5${reset}}"
+}
+ok() { row "${green}✓${reset}" "$@"; }
+
+linux_install() {   # linux_install <apt package> <dnf package>
+  if command -v apt-get >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y "$1"
+  elif command -v dnf >/dev/null; then sudo dnf install -y "$2"
+  else echo "No apt-get or dnf found; install $1 by hand." >&2; exit 1
+  fi
+}
+
+case "$os" in
+  Darwin|Linux) ;;
+  *) echo "Unsupported OS: $os" >&2; exit 1 ;;
+esac
+
+# 1. Linux prerequisites: curl (for the uv installer) and secret-tool (the keyring, where the repos
+#    that build on this keep their Ansible vault passwords)
+if [[ "$os" == Linux ]]; then
+  command -v curl >/dev/null        || { say "Installing curl";        linux_install curl curl; }
+  command -v secret-tool >/dev/null || { say "Installing secret-tool"; linux_install libsecret-tools libsecret; }
+fi
+
+# 2. uv, pinned (user-local; don't let the installer edit shell files: step 5 puts ~/.local/bin on PATH)
+if ! command -v uv >/dev/null; then
+  say "Installing uv $UV_VERSION"
+  # Downloaded first and run only if it is the pinned installer, not piped straight into sh
+  installer="$(mktemp)"
+  trap 'rm -f "$installer"' EXIT
+  curl -LsSf -o "$installer" "https://astral.sh/uv/$UV_VERSION/install.sh"
+  if command -v sha256sum >/dev/null; then got="$(sha256sum "$installer")"   # Linux
+  else got="$(shasum -a 256 "$installer")"                                    # macOS
+  fi
+  [[ "${got%% *}" == "$UV_INSTALLER_SHA256" ]] || {
+    echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (bootstrap_uv_installer_sha256 in $versions)" >&2
+    exit 1
+  }
+  env UV_NO_MODIFY_PATH=1 sh "$installer"
+fi
+have_uv="$(uv --version | awk '{print $2}')"   # "uv 0.13.7 (…)"
+if [[ "$have_uv" == "$UV_VERSION" ]]; then
+  ok uv "$UV_VERSION" "$(command -v uv)"
+else
+  row "${yellow}!${reset}" uv "$have_uv" "$(command -v uv)" "pinned: $UV_VERSION"
+  {
+    echo "Note: uv $have_uv found ($(command -v uv)); the pinned version is $UV_VERSION. Update it the way" >&2
+    echo "it was installed (brew upgrade uv, or: uv self update $UV_VERSION), or change bootstrap_uv in $versions." >&2
+  }
+fi
+
+# 3. Python, pinned and uv-managed, as python / python3 / python3.x in ~/.local/bin (ahead of the system's)
+have_python="$("$HOME/.local/bin/python3" -c 'import platform; print(platform.python_version())' 2>/dev/null || true)"
+if [[ "$have_python" != "$PYTHON_VERSION" ]]; then
+  say "Installing Python $PYTHON_VERSION as python3"
+  uv python install "$PYTHON_VERSION" --default --preview-features python-install-default   # --default: experimental in uv
+fi
+ok Python "$PYTHON_VERSION" "$HOME/.local/bin/python3"
+
+# 4. Ansible + ansible-core + ansible-lint on that Python, pinned
+want="$ANSIBLE_VERSION $ANSIBLE_CORE_VERSION $ANSIBLE_LINT_VERSION $PYTHON_VERSION"
+have="$("$(uv tool dir 2>/dev/null)/ansible/bin/python" -c \
+  'import importlib.metadata as m, platform; print(*(m.version(p) for p in ("ansible", "ansible-core", "ansible-lint")), platform.python_version())' 2>/dev/null || true)"
+# On the same Python as python3 (a new pin reinstalls it)
+if [[ "$have" != "$want" ]]; then
+  say "Installing Ansible $ANSIBLE_VERSION (core $ANSIBLE_CORE_VERSION, lint $ANSIBLE_LINT_VERSION)"
+  uv tool install --force --managed-python --python "$PYTHON_VERSION" \
+    --with "ansible-core==$ANSIBLE_CORE_VERSION" \
+    --with "ansible-lint==$ANSIBLE_LINT_VERSION" \
+    --with-executables-from ansible-core,ansible-lint "ansible==$ANSIBLE_VERSION"
+fi
+ok Ansible "$ANSIBLE_VERSION" "$(command -v ansible || echo "$(uv tool dir)/ansible")" \
+  "core $ANSIBLE_CORE_VERSION · lint $ANSIBLE_LINT_VERSION"
+
+# 5. ~/.local/bin on PATH (Python, uv's tools): a new login shell may not search it
+# (zsh on macOS). Then that shell's profile file gets one line for it, once.
+# Asked with a clean environment: this script's own PATH already has ~/.local/bin, which a login
+# shell would inherit and keep (macOS path_helper keeps it too).
+shell="${SHELL:-/bin/bash}"
+# shellcheck disable=SC2016   # $PATH and $HOME are the login shell's, expanded there
+if ! env -i HOME="$HOME" USER="$login_user" LOGNAME="$login_user" SHELL="$shell" PATH=/usr/bin:/bin \
+     "$shell" -lc 'case ":$PATH:" in *":$HOME/.local/bin:"*) exit 0 ;; *) exit 1 ;; esac' >/dev/null 2>&1; then
+  case "$(basename "$shell")" in
+    zsh)  profile_file="$HOME/.zprofile" ;;
+    bash) if [[ -f "$HOME/.bash_profile" ]]; then profile_file="$HOME/.bash_profile"   # bash -l then skips ~/.profile
+          else profile_file="$HOME/.profile"; fi ;;
+    *)    profile_file="$HOME/.profile" ;;
+  esac
+  marker="# Added by setup-toolchain: uv, Python and the tools they install live here"
+  if ! grep -qxF "$marker" "$profile_file" 2>/dev/null; then
+    say "Adding ~/.local/bin to PATH in $(tilde "$profile_file") (open a new terminal for it)"
+    printf '%s\n%s\n' "$marker" 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile_file"
+  fi
+fi
