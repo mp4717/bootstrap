@@ -92,7 +92,7 @@ def lines(text):
 
 def test_needs_no_other_repo(repo, capsys):
     code, out, _ = run(repo, capsys)
-    assert code == 0 and "pins checked" in out
+    assert code == 0 and "To update: toolchain-outdated --update" in lines(out)
     assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
 
 
@@ -111,14 +111,12 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         # the notes, below the table: they don't widen it
         "python: the latest 3.13 this uv can install",   # its minor version stays: 3.14 is not suggested
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
-        "To update: toolchain-outdated --update",   # under a table with a pin behind
         str(repo / "pyproject.toml"),   # one section only: no section name
         "Pin Pinned Latest Waiting",   # pyproject.toml: all Python packages, no Kind
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
-        "To update: toolchain-outdated --update",   # pyproject.toml too
     ]
-    assert "7 pins checked, 6 behind" in lines(out)
+    assert lines(out)[-1] == "To update: toolchain-outdated --update"   # one line at the end, for every file; no summary
 
 
 @pytest.mark.parametrize(("spec", "said"), [("~=2.22.0", "2.22.x"), ("~=2.21.2", "2.21.x from 2.21.2"), ("~=2.22", "2.x from 2.22"),
@@ -153,7 +151,7 @@ def test_without_update_nothing_is_written(repo, capsys):
 def test_with_update_no_table_says_how_to_update(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
     assert not any(line.startswith("To update:") for line in lines(out))   # done: it says what it updated
-    assert lines(out)[-1] == "7 pins checked, 6 behind"   # nothing after the summary
+    assert lines(out)[-1] == f"Updated {repo / 'pyproject.toml'}: ruff 0.2.0, pytest 9.0.1"
 
 
 def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
@@ -189,7 +187,7 @@ def test_prints_each_table_as_soon_as_its_group_is_looked_up(repo, capsys):
     outdated.main([], repo=repo, fetch=fetch, run=uv_python, now=NOW, progress=lambda _: None)
     before_ruff = "".join(out for url, out in seen[:next(i for i, (u, _) in enumerate(seen) if "ruff" in u) + 1])
     assert str(repo / "versions.yml") in before_ruff and str(repo / "pyproject.toml") not in before_ruff
-    assert "pins checked" not in "".join(out for _, out in seen)   # the summary at the end
+    assert "To update" not in "".join(out for _, out in seen)   # the hint at the end
 
 
 def test_only_the_note_wraps_in_a_narrow_terminal(repo, capsys, monkeypatch):

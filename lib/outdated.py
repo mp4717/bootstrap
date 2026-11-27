@@ -167,14 +167,12 @@ class Checker:
         self.pins: list[Pin] = []   # in the order they are reported
         self.paste: dict[str, list[str]] = {}   # file -> lines to paste into it
         self.updates: dict[Path, list[tuple[str, str, str]]] = {}   # file -> (entry, new value, what it says: "uv 1.1.0" or "")
-        self.how: dict[Path, str] = {}   # file -> how to update it: said under each of its tables with a pin behind
+        self.how: dict[Path, str] = {}   # file --update can't write -> how to update it, under its tables with a pin behind
         self.unchecked: list[str] = []
         self.failed: list[str] = []
-        self.checked = 0
         self._group: list[Pin] = []
 
     def look(self, name: str, label: str, lookup: Callable[[], None]) -> None:
-        self.checked += 1
         self.show(label)
         try:
             lookup()
@@ -240,7 +238,6 @@ class Checker:
     def pyproject(self, path: Path) -> None:
         """A pyproject.toml's requirements, a group per section: dependencies, each dependency group (by its
         name), build-system. The heading is the file's path, with the section when the file has more than one."""
-        self.howto(path, f"{self.prog} --update")
         project = tomllib.loads(path.read_text())
         sections = {"dependencies": project.get("project", {}).get("dependencies", []),
                     **project.get("dependency-groups", {}),
@@ -263,7 +260,6 @@ def toolchain_steps(repo: Path) -> Steps:
     def steps(c: Checker) -> None:
         tools, _ = read_versions(repo / "versions.yml")
         setup = str(repo / "versions.yml")   # the group's heading: the file's full path
-        c.howto(repo / "versions.yml", f"{c.prog} --update")
         ansible_requires: list[str] = []
         ansible_latest = ""
 
@@ -316,7 +312,7 @@ def toolchain_steps(repo: Path) -> Steps:
 def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch = http_fetch, run: Run = run_command,
          now: datetime | None = None, progress: Callable[[str], None] | None = None, *,
          prog: str = "toolchain-outdated", steps: Steps | None = None, source: str = "lib/outdated.py") -> int:
-    """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, a summary.
+    """The report: a table per group as soon as it is looked up, the lines to paste, what isn't checked, how to update.
     prog/steps/source: another repo's command, its pins (Checker calls), and the file to teach about new pins."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
     parser.add_argument("--update", action="store_true", help="write the newer versions (and checksums) into versions.yml")
@@ -355,8 +351,8 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
             if b.note:
                 out.print(Text.assemble(" ", (f"{b.name}: ", "dim"), (b.note, "dim italic")))
         path = c.file_of(group)
-        if path and any(b.behind and not b.by_hand for b in members) and not (args.update and path in c.updates):
-            out.print(Text.assemble(" ", ("To update: ", "dim"), c.how[path]))   # --update: it says what it updated
+        if path and any(b.behind and not b.by_hand for b in members):
+            out.print(Text.assemble(" ", ("To update: ", "dim"), c.how[path]))
         out.print()
 
     if progress is None and out.is_terminal:
@@ -383,10 +379,9 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
                 c.run(["uv", "lock", "--project", str(path.parent)])
             else:
                 set_pins(path, {entry: value for entry, value, _ in changes})
-            out.print(Text(f"Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="bold green"), soft_wrap=True)
-            out.print()
-    out.print(Text.assemble((f"{c.checked} pins checked", "bold"), ", ",
-                            (f"{len(c.behind)} behind", "bold yellow" if c.behind else "bold green")))
+            out.print(Text(f" Updated {path}: {', '.join(s for _, _, s in changes if s)}", style="green"), soft_wrap=True)
+    elif c.updates and not args.update:   # one line for every file it writes; one space: in line with the tables
+        out.print(Text.assemble(" ", ("To update: ", "dim"), f"{prog} --update"))
     if c.failed:
         err.print(Text("Could not be checked:", style="bold red"))
         for line in c.failed:
