@@ -57,7 +57,8 @@ class Pin:
     name: str
     kind: str    # PACKAGE, RELEASE, PYTHON_ITSELF or UV_INSTALLER
     pinned: str
-    latest: str | None = None   # the newer release to move to; None: up to date
+    latest: str = ""   # the newest release (within what is allowed), even if it is the pinned one
+    behind: bool = False
     since: datetime | None = None   # when the first newer release came out; None if unknown
     note: str = ""
     where: str = ""   # its entry in the group's file, for finish(order=…)
@@ -99,6 +100,11 @@ def github(repo: str, fetch: Fetch) -> list[Release]:
     data = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=100"))
     return [(version, datetime.fromisoformat(r["published_at"]), r["tag_name"])
             for r in data if not r["draft"] and not r["prerelease"] and (version := _stable(r["tag_name"]))]
+
+
+def newest(releases: list[Release], allowed: SpecifierSet | None = None) -> Release | None:
+    """The latest release (within `allowed`)."""
+    return max((r for r in releases if allowed is None or r[0] in allowed), key=lambda r: r[0], default=None)
 
 
 def newer(releases: list[Release], pinned: str, allowed: SpecifierSet | None = None) -> tuple[Release, datetime | None] | None:
@@ -152,7 +158,7 @@ class Checker:
 
     @property
     def behind(self) -> list[Pin]:
-        return [p for p in self.pins if p.latest]
+        return [p for p in self.pins if p.behind]
 
     def add(self, pin: Pin) -> None:
         self._group.append(pin)
@@ -176,14 +182,16 @@ class Checker:
         def lookup() -> None:
             releases, _ = pypi(req.name, self.fetch)
             specs = list(req.specifier)
+            pin = Pin(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="))
             if len(specs) == 1 and specs[0].operator == "==" and "*" not in specs[0].version:
                 found = newer(releases, specs[0].version)
             else:
-                inside = [r[0] for r in releases if r[0] in req.specifier]
-                found = newer(releases, str(max(inside))) if inside else None
-            pin = Pin(group, req.name, PACKAGE, str(req.specifier).removeprefix("=="))
+                inside = newest(releases, req.specifier)
+                found = newer(releases, str(inside[0])) if inside else None
+            if latest := newest(releases):
+                pin.latest = latest[2]
             if found:
-                (_, _, pin.latest), pin.since = found
+                pin.behind, pin.since = True, found[1]
             self.add(pin)
 
         self.look(text, req.name, lookup)
@@ -221,9 +229,10 @@ def toolchain_steps(repo: Path) -> Steps:
                 allowed, note = spec, f"fits ansible {ansible_latest} ({plain(spec)})" if spec else ""
             pin = Pin(SETUP, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], note=note, where=entry)
             c.add(pin)
+            pin.latest = latest[2] if (latest := newest(releases, allowed)) else ""
             if found := newer(releases, tools[entry], allowed):
                 (_, _, latest), pin.since = found
-                pin.latest = latest
+                pin.behind = True
                 if entry == "bootstrap_uv":
                     digest = hashlib.sha256(c.fetch(f"https://astral.sh/uv/{latest}/install.sh")).hexdigest()
                     c.paste.setdefault("versions.yml", []).append(f'bootstrap_uv_installer_sha256: "{digest}"   # uv {latest}')
@@ -233,8 +242,8 @@ def toolchain_steps(repo: Path) -> Steps:
             listed = json.loads(c.run(["uv", "python", "list", f"cpython-{minor}", "--only-downloads", "--output-format", "json"]))
             versions = [Version(e["version"]) for e in listed if e.get("variant", "default") == "default"]
             pin = Pin(SETUP, "python", PYTHON_ITSELF, tools[PYTHON], note="the latest this uv can install", where=PYTHON)
-            if versions and max(versions) > Version(tools[PYTHON]):
-                pin.latest = str(max(versions))
+            if versions:
+                pin.latest, pin.behind = str(max(versions)), max(versions) > Version(tools[PYTHON])
             c.add(pin)
 
         for entry in ("bootstrap_ansible", *(e for e in PYPI if e != "bootstrap_ansible")):   # ansible before ansible-core
@@ -267,7 +276,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
     err = Console(stderr=True, highlight=False, width=None if sys.stderr.isatty() else 200)
 
     def wait_cell(b: Pin) -> Text:
-        if b.latest is None:
+        if not b.behind:
             return Text("")
         if b.since is None:
             return Text("?", style="dim")
@@ -278,13 +287,15 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         if not members:
             return
         title, _, where = group.partition(" (")
-        t = Table(title=Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")), title_justify="left",
-                  box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
+        # the heading on its own line: a Table title wraps to the table's width
+        out.print(Text.assemble((title, "bold magenta"), (f" · {where.rstrip(')')}", "dim")))
+        t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         for header in COLUMNS:
             t.add_column(header, no_wrap=True)
         for b in members:
-            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned),
-                      Text(b.latest, style="green") if b.latest else Text("up to date", style="dim"),
+            # Pinned's color says it: green up to date, yellow behind
+            t.add_row(Text(b.name, style="bold"), Text(b.kind, style="dim"), Text(b.pinned, style="yellow" if b.behind else "green"),
+                      Text(b.latest),
                       wait_cell(b))
         out.print(t)
         for b in members:   # below the table, so a long note doesn't widen it

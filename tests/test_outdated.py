@@ -100,7 +100,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ansible Python package 13.0.0 14.0.0 105 days",
         # not 2.22.0, the latest of all, nor 2.20.5: the one the latest ansible is built for
         "ansible-core Python package 2.20.0 2.21.3 40 days",
-        "ansible-lint Python package 26.1.0 up to date",   # every pin is listed, not only the ones behind
+        "ansible-lint Python package 26.1.0 26.1.0",   # every pin is listed; Pinned's color says whether it is behind
         "python Python, via uv 3.13.1 3.13.4 ?",
         # the notes, below the table: they don't widen it
         "ansible-core: fits ansible 14.0.0 (2.21.x from 2.21.2)",
