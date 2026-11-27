@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None, repo: Path | None = None, fetch: Fetch =
         if not members:
             return
         # the heading (the group: <file's path>[ · <section>]) on its own line: a Table title wraps to the table's width
-        out.print(Text(group))
+        out.print(Text(f" {group}"))   # one space: in line with the table's text, notes and hints
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
         kinds = any(b.kind for b in members)
         for header in COLUMNS:
