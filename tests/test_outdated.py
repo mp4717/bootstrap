@@ -24,10 +24,10 @@ def pypi_page(releases: dict[str, str], yanked=()):
 def repo(tmp_path):
     for name, text in {
         "versions.yml": f'''# Pinned versions
-bootstrap_uv: "1.0.0"
-bootstrap_uv_installer_sha256: "{"a" * 64}"
+uv_version: "1.0.0"
+uv_installer_sha256: "{"a" * 64}"
 python_version: "3.13.1"
-bootstrap_ansible_core: "2.20.0"     # what runs playbooks
+ansible_core_version: "2.20.0"     # what runs playbooks
 new_tool: "4.5.6"
 ''',
         "pyproject.toml": '''[project]
@@ -124,10 +124,10 @@ def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsy
     code, out, _ = run(repo, capsys, "--update")
     assert code == 0
     digest = hashlib.sha256(b"the installer of 1.1.0").hexdigest()
-    expected = (before.replace('bootstrap_uv: "1.0.0"', 'bootstrap_uv: "1.1.0"')
-                .replace(f'bootstrap_uv_installer_sha256: "{"a" * 64}"', f'bootstrap_uv_installer_sha256: "{digest}"')
+    expected = (before.replace('uv_version: "1.0.0"', 'uv_version: "1.1.0"')
+                .replace(f'uv_installer_sha256: "{"a" * 64}"', f'uv_installer_sha256: "{digest}"')
                 .replace('python_version: "3.13.1"', 'python_version: "3.13.4"')
-                .replace('bootstrap_ansible_core: "2.20.0"     # what runs playbooks', 'bootstrap_ansible_core: "2.22.0"     # what runs playbooks'))
+                .replace('ansible_core_version: "2.20.0"     # what runs playbooks', 'ansible_core_version: "2.22.0"     # what runs playbooks'))
     assert (repo / "versions.yml").read_text() == expected   # comments and the other lines as they were
     said = out.splitlines()
     at = said.index(f"Updated {repo / 'versions.yml'}:")   # flush left; then one line per new version

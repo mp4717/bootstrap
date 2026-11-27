@@ -61,8 +61,8 @@ def run_toolchain(tmp_path):
             "SHELL": str(shell or login_shell),
             "TOOLCHAIN_TEST_TOOLS": str(tools),
             "TOOLCHAIN_TEST_UV_LOG": str(uv_log),
-            "TOOLCHAIN_TEST_UV_VERSION": pin("bootstrap_uv"),
-            "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in ("bootstrap_ansible_core", "python_version")),
+            "TOOLCHAIN_TEST_UV_VERSION": pin("uv_version"),
+            "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
         }
         result = subprocess.run(["/bin/bash", str(checkout / "bin/setup-toolchain")], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, check=False)
@@ -72,7 +72,7 @@ def run_toolchain(tmp_path):
     run.home = home
     run.tools = tools
     run.python_version = pin("python_version")
-    run.uv_version = pin("bootstrap_uv")
+    run.uv_version = pin("uv_version")
     run.checkout = checkout
     return run
 

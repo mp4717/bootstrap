@@ -45,7 +45,7 @@ def test_installs_only_ansible_core_when_another_is_found(run_toolchain):
     (run_toolchain.tools / "ansible-core/bin/python").write_text("#!/bin/bash\necho 2.0.0 3.13.0\n")
     result = run_toolchain()
     assert result.returncode == 0, result.stdout + result.stderr
-    pinned = re.search(r'^bootstrap_ansible_core: "([^"]+)"', (run_toolchain.checkout / "versions.yml").read_text(), re.MULTILINE)[1]
+    pinned = re.search(r'^ansible_core_version: "([^"]+)"', (run_toolchain.checkout / "versions.yml").read_text(), re.MULTILINE)[1]
     assert run_toolchain.uv[-1] == (f"tool install --force --managed-python --python {run_toolchain.python_version} "
                                     f"ansible-core=={pinned}")
 

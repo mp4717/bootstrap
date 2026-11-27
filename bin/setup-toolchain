@@ -15,9 +15,9 @@ cd "$repo"
 versions=versions.yml
 # shellcheck source=../lib/pins.sh
 source "$repo/lib/pins.sh"
-UV_VERSION="$(pin bootstrap_uv)"
-UV_INSTALLER_SHA256="$(pin bootstrap_uv_installer_sha256)"
-ANSIBLE_CORE_VERSION="$(pin bootstrap_ansible_core)"
+UV_VERSION="$(pin uv_version)"
+UV_INSTALLER_SHA256="$(pin uv_installer_sha256)"
+ANSIBLE_CORE_VERSION="$(pin ansible_core_version)"
 PYTHON_VERSION="$(pin python_version)"
 export PATH="$HOME/.local/bin:$PATH"
 os="$(uname -s)"
@@ -63,7 +63,7 @@ if ! command -v uv >/dev/null; then
   else got="$(shasum -a 256 "$installer")"                                    # macOS
   fi
   [[ "${got%% *}" == "$UV_INSTALLER_SHA256" ]] || {
-    echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (bootstrap_uv_installer_sha256 in $versions)" >&2
+    echo "uv installer: SHA-256 is ${got%% *}, pinned is $UV_INSTALLER_SHA256 (uv_installer_sha256 in $versions)" >&2
     exit 1
   }
   env UV_NO_MODIFY_PATH=1 sh "$installer"
@@ -75,7 +75,7 @@ else
   row "${yellow}!${reset}" uv "$have_uv" "$(command -v uv)" "pinned: $UV_VERSION"
   {
     echo "Note: uv $have_uv found ($(command -v uv)); the pinned version is $UV_VERSION. Update it the way" >&2
-    echo "it was installed (brew upgrade uv, or: uv self update $UV_VERSION), or change bootstrap_uv in $versions." >&2
+    echo "it was installed (brew upgrade uv, or: uv self update $UV_VERSION), or change uv_version in $versions." >&2
   }
 fi
 

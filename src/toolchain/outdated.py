@@ -302,7 +302,7 @@ class Checker:
 
 
 # This repo's pins
-PYPI = {"bootstrap_uv": "uv", "bootstrap_ansible_core": "ansible-core"}
+PYPI = {"uv_version": "uv", "ansible_core_version": "ansible-core"}
 PYTHON = "python_version"
 
 
@@ -313,16 +313,16 @@ def toolchain_steps(repo: Path) -> Steps:
 
         def versions_pypi(entry: str, project: str) -> None:
             releases = pypi(project, c.fetch)
-            pin = Pin(setup, project, UV_INSTALLER if entry == "bootstrap_uv" else PACKAGE, tools[entry], where=entry)
+            pin = Pin(setup, project, UV_INSTALLER if entry == "uv_version" else PACKAGE, tools[entry], where=entry)
             c.add(pin)
             pin.latest = latest[2] if (latest := newest(releases)) else ""
             if found := newer(releases, tools[entry]):
                 (_, _, latest), pin.since = found
                 pin.behind = True
                 c.update(repo / "versions.yml", entry, latest, f"{project} {latest}")
-                if entry == "bootstrap_uv":   # one script for every platform; it checks the download against its own checksums
+                if entry == "uv_version":   # one script for every platform; it checks the download against its own checksums
                     digest = hashlib.sha256(c.fetch(f"https://astral.sh/uv/{latest}/install.sh")).hexdigest()
-                    c.update(repo / "versions.yml", "bootstrap_uv_installer_sha256", digest)
+                    c.update(repo / "versions.yml", "uv_installer_sha256", digest)
 
         def versions_python() -> None:
             minor = ".".join(tools[PYTHON].split(".")[:2])
@@ -336,12 +336,12 @@ def toolchain_steps(repo: Path) -> Steps:
             c.add(pin)
 
         # uv, the Python it installs, then ansible-core on that Python
-        if "bootstrap_uv" in tools:
-            c.look("bootstrap_uv", "uv", lambda: versions_pypi("bootstrap_uv", "uv"))
+        if "uv_version" in tools:
+            c.look("uv_version", "uv", lambda: versions_pypi("uv_version", "uv"))
         if PYTHON in tools:
             c.look(PYTHON, "python", versions_python)
-        if "bootstrap_ansible_core" in tools:
-            c.look("bootstrap_ansible_core", "ansible-core", lambda: versions_pypi("bootstrap_ansible_core", "ansible-core"))
+        if "ansible_core_version" in tools:
+            c.look("ansible_core_version", "ansible-core", lambda: versions_pypi("ansible_core_version", "ansible-core"))
         c.finish(setup, order=list(tools))   # in the order of the file
         c.unlisted("versions.yml", tools, {*PYPI, PYTHON})
         c.pyproject(repo / "pyproject.toml")
