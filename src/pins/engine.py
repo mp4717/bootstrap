@@ -3,7 +3,8 @@
 prints the report (pins.report).
 
 Pre-releases and yanked releases don't count. "Waiting" is the time since the first release newer than the pin came out.
-Changes nothing, except with --update: then it writes everything that is behind, or only the pins named after it (as the
+Changes nothing, except with --update: then, instead of the tables, it says what it wrote, what it couldn't (a range, a
+wildcard: by hand) and what installs it; it writes everything that is behind, or only the pins named after it (as the
 report's Pin column has them; case, and - against _, don't matter) — versions and their checksums into a versions.yml, exact
 == requirements into a pyproject.toml, collection versions into a requirements.yml — and runs uv lock for every
 pyproject.toml. A name that isn't a pin stops it before any lookup. All or nothing: it fetches the new checksums first (the report alone doesn't need them) and writes
@@ -21,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
@@ -64,6 +66,8 @@ class Check:
         self.writes: list[Write] = []
         self.unchecked: list[str] = []
         self.failed: list[str] = []
+        self.by_hand: list[str] = []   # pins behind that --update can't move (a range, a wildcard), with what to do
+        self.moving: dict[tuple[Path, str], str] = {}   # (versions.yml, entry) -> the version --update writes there
 
     def wanted(self, name: str) -> bool:
         """Whether --update may write this pin."""
@@ -117,7 +121,7 @@ class Check:
                         (entries if isinstance(digests, str) else blocks)[c.entry] = digests
 
                     pending.append((entry, fetch))
-                entries[entry] = source.value(release)
+                entries[entry] = self.moving[(path, entry)] = source.value(release)
                 said.append(f"{pin.name} {entries[entry]}")
 
         for entry, source in file.pins.items():
@@ -136,8 +140,9 @@ class Check:
     def pyproject(self, file: Pyproject) -> None:
         """A pyproject.toml's requirements in one table, headed by the file's path, in the order of its sections
         (dependencies, each extra, each dependency group, build-system), each pin with its section as its category. A
-        requirement from elsewhere ([tool.uv.sources]: a path, a git repo) isn't checked."""
+        requirement from elsewhere ([tool.uv.sources]: a path, a git repo) isn't checked; uv_build follows uv (uv_build)."""
         path = self.repo / file.path
+        uv_from = self.repo / file.uv_from if file.uv_from else None   # an absolute uv_from stays as it is
         sections = read_requirements(path)
         elsewhere = {canonicalize_name(name) for name in uv_sources(path)}
         changes: dict[str, str] = {}   # requirement as written -> as --update writes it
@@ -146,7 +151,10 @@ class Check:
         for section, texts in sections.items():
             for text in texts:
                 req = Requirement(text)
-                if canonicalize_name(req.name) not in elsewhere:
+                name = canonicalize_name(req.name)
+                if name == "uv-build":
+                    self.look(text, req.name, lambda t=text, r=req, s=section: self.uv_build(uv_from, t, r, s, pins, changes, said))
+                elif name not in elsewhere:
                     self.look(text, req.name, lambda t=text, r=req, s=section: self.requirement(path, t, r, s, pins, changes, said))
         self.table(str(path), pins)
 
@@ -178,9 +186,30 @@ class Check:
             pin.behind = True
             if not exact:
                 pin.note = f"change it by hand, then: uv lock --project {tilde(path.parent)}"
+                if self.wanted(req.name):
+                    self.by_hand.append(f"{req.name} {pin.pinned}: {pin.note}")
             elif self.wanted(req.name):
                 changes[text] = text.replace(f"=={exact}", f"=={release.name}")
                 said.append(f"{req.name} {release.name}")
+        pins.append(pin)
+
+    def uv_build(self, uv_from: Path | None, text: str, req: Requirement, category: str, pins: list[Pin],
+                 changes: dict[str, str], said: list[str]) -> None:
+        """The build backend's range follows uv's minor version: uv_version at uv_from, as --update writes it when uv
+        moves in the same run (then uv_build moves with it, even if only uv was named)."""
+        if uv_from is None:
+            raise LookupError("its range follows uv_version: give the Pyproject the versions.yml that has it (uv_from)")
+        moving = self.moving.get((uv_from, "uv_version"))
+        uv = moving or read_versions(uv_from).entries["uv_version"]
+        major, minor = Version(uv).release[:2]
+        follows = f">={major}.{minor},<{major}.{minor + 1}"
+        pin = Pin(req.name, "", str(req.specifier), latest=str(SpecifierSet(follows)), category=category)
+        if req.specifier != SpecifierSet(follows):
+            pin.behind = True
+            pin.note = f"follows uv {uv} ({tilde(uv_from)})"
+            if moving or self.wanted(req.name):
+                changes[text] = f"{req.name}{follows}"
+                said.append(f"{req.name} {follows}")
         pins.append(pin)
 
     def collections(self, file: Requirements) -> None:
@@ -246,10 +275,11 @@ class Check:
 
 
 def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requirements], repo: Path, prog: str,
-         update_prog: str, source: str, fetch: Fetch = http_fetch, run: Run = run_command, now: datetime | None = None,
+         update_prog: str, install: str, source: str, fetch: Fetch = http_fetch, run: Run = run_command, now: datetime | None = None,
          progress: Callable[[str], None] | None = None) -> int:
     """The report of `files` (paths relative to `repo`); exit 0, or 2 when anything could not be checked. prog: the
-    command; update_prog: the command that writes the pins (it passes --update); source: the file that declares the pins,
+    command; update_prog: the command that writes the pins (it passes --update); install: what puts the new versions on
+    the machine, said after they are written; source: the file that declares the pins,
     to teach about a new one; progress: told each lookup as it starts (instead of a spinner)."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
     parser.add_argument("--update", action="store_true", help="write the newer versions (and their checksums) into the files")
@@ -268,7 +298,8 @@ def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requi
             parser.error(f"not a pin: {', '.join(unknown)} (the names are in the Pin column of {prog})")
     report = Report(now or datetime.now(UTC))
     with report.lookups(progress) as show:
-        check = Check(repo, fetch, run, show, report.table, only)
+        # the update says what it wrote, not the tables: they are the report's (prog)
+        check = Check(repo, fetch, run, show, (lambda *_: None) if args.update else report.table, only)
         for file in files:
             check.file(file)
     if check.unchecked:
@@ -285,6 +316,11 @@ def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requi
         for w in check.writes:
             if w.said:
                 report.updated(w.path, w.said)
+        if check.by_hand:
+            report.not_updated(check.by_hand)
+        if not can_write and not check.by_hand:
+            report.up_to_date(named=bool(args.pins))
+        report.to_install(install)   # even with nothing new: an earlier update may not be installed yet
     elif can_write and not args.update:
         report.to_update(update_prog)
     if check.failed:

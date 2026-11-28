@@ -3,7 +3,7 @@ environment. The lookups and the report are the engine's (pins.engine), which th
 run with a table like this one of their own.
 
   versions.yml     PyPI (uv's versions; ansible-core), uv (the Python builds it can install)
-  pyproject.toml   PyPI (dependencies, the dev extra, the build backend)
+  pyproject.toml   PyPI (dependencies, the dev extra); the build backend follows uv_version
 
 An entry of versions.yml that looks like a version and isn't listed below is reported as not checked.
 """
@@ -25,13 +25,14 @@ FILES = [
         "python_version": UvPython(),
         "ansible_core_version": PyPI("ansible-core"),
     }),
-    Pyproject("pyproject.toml"),
+    Pyproject("pyproject.toml", uv_from="versions.yml"),   # after versions.yml: uv_build moves with uv
 ]
 
 
 def main(argv: list[str] | None = None, repo: Path | None = None, **kw) -> int:
     return engine.main(argv, files=FILES, repo=repo or REPO, prog="bootstrap-outdated",
-                       update_prog="bootstrap-update", source=str(SCRIPT.relative_to(REPO)), **kw)
+                       update_prog="bootstrap-update",
+                       install="bootstrap (then commit, push, and run it on the other machines)", source=str(SCRIPT.relative_to(REPO)), **kw)
 
 
 if __name__ == "__main__":

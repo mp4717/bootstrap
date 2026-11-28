@@ -102,9 +102,25 @@ class Report:
         for line in said:
             self.out.print(Text(f"  {line}", style="green"))
 
+    def not_updated(self, lines: list[str]) -> None:
+        """Pins behind that --update can't move (a range, a wildcard)."""
+        self.out.print(Text("Not updated:", style="yellow"))
+        for line in lines:
+            self.out.print(Text(f"  {line}"), soft_wrap=True)
+
+    def up_to_date(self, named: bool) -> None:
+        self.out.print(Text("Nothing to update: " + ("the pins named are" if named else "every pin is") + " up to date.",
+                            style="green"))
+
+    def to_install(self, install: str) -> None:
+        """After every update that didn't fail: what puts the versions in the files on this machine."""
+        self.out.print()
+        self.out.print(Text.assemble(("To install: ", "dim"), install), soft_wrap=True)
+
     def to_update(self, update_prog: str) -> None:
-        """One line for every file it writes; one space: in line with the tables."""
-        self.out.print(Text.assemble(" ", ("To update: ", "dim"), update_prog))
+        """For every file it writes: all pins, or the ones named; one space: in line with the tables."""
+        self.out.print(Text.assemble(" ", ("To update all pins: ", "dim"), update_prog))
+        self.out.print(Text.assemble(" ", ("To update selected pins: ", "dim"), f"{update_prog} pin1 pin2 ..."))
 
     def not_written(self, error: str) -> None:
         self.err.print(Text("Could not be written:", style="bold red"))

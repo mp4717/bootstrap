@@ -153,8 +153,12 @@ class VersionsFile:
 
 @dataclass(frozen=True)
 class Pyproject:
-    """A pyproject.toml: its requirements, from PyPI (those under [tool.uv.sources] aren't checked)."""
+    """A pyproject.toml: its requirements, from PyPI (those under [tool.uv.sources] aren't checked). The build backend,
+    uv_build, isn't looked up: its range follows uv's minor version (>=0.13,<0.14 for uv 0.13.x, as uv's docs recommend),
+    the uv_version of the versions.yml at `uv_from` (relative to the repo, or an absolute Path: another repo's). A
+    pyproject.toml with uv_build needs it; list it after that versions.yml, so a uv that moves takes uv_build along."""
     path: str
+    uv_from: str | Path | None = None
 
 
 @dataclass(frozen=True)

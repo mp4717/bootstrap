@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The report of bootstrap-outdated, then writes the newer versions: into versions.yml (with uv's installer
+# Writes the newer versions (no tables: those are bootstrap-outdated's): into versions.yml (with uv's installer
 # checksum) and pyproject.toml (then uv lock). Writes nothing if a lookup or a write failed. Check with git diff.
 #
 #   bootstrap-update              every pin that is behind

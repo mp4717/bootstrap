@@ -41,7 +41,7 @@ class Commands:
 
 
 def check(repo, capsys, files, *argv, pages, run=None):
-    code = engine.main(list(argv), files=files, repo=repo, prog="x-outdated", update_prog="x-update", source="bin/x-outdated.py",
+    code = engine.main(list(argv), files=files, repo=repo, prog="x-outdated", update_prog="x-update", install="x-setup", source="bin/x-outdated.py",
                        fetch=lambda url: pages[url], run=run or Commands(), now=NOW, progress=lambda _: None)
     out, err = capsys.readouterr()
     return code, out, err
@@ -56,6 +56,8 @@ def test_a_table_entry_missing_from_the_file_is_an_error(tmp_path, capsys):
     assert code == 2
     assert "gone_version" in err.split("Could not be checked:")[1]
     assert versions.read_text() == 'tool_version: "1.0.0"\n'
+    code, out, err = check(tmp_path, capsys, files, pages=pages)   # the report
+    assert code == 2 and "gone_version" in err
     assert "tool Python package 1.0.0 1.1.0 13 days" in lines(out)   # the rest is still shown
 
 
@@ -127,7 +129,7 @@ def test_update_writes_asset_digests(tmp_path, capsys):
     code, out, _ = check(tmp_path, capsys, files, "--update", pages=pages)
     assert code == 0
     assert versions.read_text() == text.replace("0.3.3", "0.4.0").replace('"aa"', '"cc"').replace('"bb"', '"dd"')
-    assert "emuell/restic-browser GitHub release 0.3.3 0.4.0 13 days" in lines(out)
+    assert "emuell/restic-browser 0.4.0" in lines(out)
 
 
 def test_a_missing_checksum_key_fails_the_lookup(tmp_path, capsys):
@@ -206,7 +208,7 @@ def test_collections_are_compared_with_the_latest_that_runs_on_the_pinned_ansibl
         "Not checked (teach bin/x-outdated.py where their releases are)",
     ]
     assert "requirements.yml: some.unpinned" in lines(out)   # no version: nothing to compare
-    assert lines(out)[-1] == "To update: x-update"
+    assert lines(out)[-2:] == ["To update all pins: x-update", "To update selected pins: x-update pin1 pin2 ..."]
 
 
 def test_update_writes_the_newer_collection_versions(tmp_path, capsys):
@@ -224,7 +226,7 @@ def test_the_report_alone_fetches_no_checksum(tmp_path, capsys):
     code, out, err = check(tmp_path, capsys, RESTIC_FILES, pages=pages)
     assert code == 0 and err == ""
     assert "restic/restic GitHub release 0.19.1 0.20.0 13 days" in lines(out)
-    assert lines(out)[-1] == "To update: x-update"
+    assert lines(out)[-2:] == ["To update all pins: x-update", "To update selected pins: x-update pin1 pin2 ..."]
 
 
 def test_a_failed_write_leaves_every_file_as_it_was(tmp_path, capsys):
@@ -261,3 +263,9 @@ def test_a_new_lock_file_is_removed_when_a_write_fails(tmp_path, capsys):
 
     code, _, _ = check(tmp_path, capsys, [Pyproject("pyproject.toml")], "--update", pages=pages, run=uv_lock_fails)
     assert code == 2 and not lock.exists()
+
+
+def test_uv_build_without_the_uv_it_follows_is_an_error(tmp_path, capsys):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\n')
+    code, _, err = check(tmp_path, capsys, [Pyproject("pyproject.toml")], pages={})
+    assert code == 2 and "uv_build>=0.13,<0.14: LookupError: its range follows uv_version" in " ".join(err.split())

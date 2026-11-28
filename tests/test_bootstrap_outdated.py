@@ -86,7 +86,7 @@ def lines(text):
 
 def test_needs_no_other_repo(repo, capsys):
     code, out, _ = run(repo, capsys)
-    assert code == 0 and "To update: bootstrap-update" in lines(out)
+    assert code == 0 and "To update all pins: bootstrap-update" in lines(out)
     assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
 
 
@@ -107,15 +107,16 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ruff dev extra 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",   # the same category as the row above: said once
     ]
-    assert lines(out)[-1] == "To update: bootstrap-update"   # one line at the end, for every file; no summary
+    assert lines(out)[-2:] == ["To update all pins: bootstrap-update",   # at the end, for every file; no summary
+                              "To update selected pins: bootstrap-update pin1 pin2 ..."]
 
 
 def test_paths_in_the_home_folder_start_with_a_tilde(repo, capsys, monkeypatch):
     monkeypatch.setenv("HOME", str(repo.parent))
+    _, out, _ = run(repo, capsys)
+    assert f"~/{repo.name}/versions.yml" in [line.strip() for line in out.splitlines()]   # the heading
     _, out, _ = run(repo, capsys, "--update")
-    said = [line.strip() for line in out.splitlines()]
-    assert f"~/{repo.name}/versions.yml" in said   # the heading
-    assert f"Updated ~/{repo.name}/pyproject.toml:" in said
+    assert f"Updated ~/{repo.name}/pyproject.toml:" in [line.strip() for line in out.splitlines()]
     assert str(repo) not in out
 
 
@@ -153,9 +154,10 @@ def test_without_update_nothing_is_written(repo, capsys):
 
 def test_with_update_no_table_says_how_to_update(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
-    assert not any(line.startswith("To update:") for line in lines(out))   # done: it says what it updated
-    assert [line.rstrip() for line in out.splitlines()][-3:] == [f"Updated {repo / 'pyproject.toml'}:", "  ruff 0.2.0",
-                                                                 "  pytest 9.0.1"]
+    assert not any(line.startswith("To update") for line in lines(out))   # done: it says what it updated
+    assert [line.rstrip() for line in out.splitlines()][-5:] == [f"Updated {repo / 'pyproject.toml'}:", "  ruff 0.2.0",
+                                                                 "  pytest 9.0.1", "",
+                                                                 "To install: bootstrap (then commit, push, and run it on the other machines)"]
 
 
 def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
@@ -232,7 +234,7 @@ def test_update_with_names_writes_only_those_pins(repo, capsys):
     assert (repo / "pyproject.toml").read_text() == before[1].replace("ruff==0.1.0", "ruff==0.2.0")   # not pytest
     assert LOCKED == [["uv", "lock", "--project", str(repo)]]
     assert "pytest 9.0.1" not in lines(out) and "ruff 0.2.0" in lines(out)
-    assert "Pin Kind Pinned Latest Waiting" in lines(out)   # the report still shows every pin
+    assert "Pin Kind Pinned Latest Waiting" not in lines(out)   # no tables: they are bootstrap-outdated's
 
 
 def test_a_named_pin_brings_its_checksum(repo, capsys):
@@ -257,3 +259,51 @@ def test_names_need_update(repo, capsys):
     with pytest.raises(SystemExit) as stopped:
         outdated.main(["ruff"], repo=repo, fetch=lambda url: PAGES[url], run=uv_python, now=NOW)
     assert stopped.value.code == 2 and "bootstrap-update ruff" in capsys.readouterr().err
+
+
+def test_no_install_hint_when_the_update_failed(repo, capsys):
+    pages = {url: page for url, page in PAGES.items() if "ansible-core" not in url}
+    _, out, _ = run(repo, capsys, "--update", pages=pages)
+    assert "To install" not in out
+
+
+def test_update_shows_no_tables_only_what_it_did(repo, capsys):
+    pyproject = repo / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace("pytest==9.0.0", "pytest>=9,<9.0.1"))   # behind, and a range
+    _, out, _ = run(repo, capsys, "--update")
+    said = lines(out)
+    assert not any(line.startswith("Pin ") for line in said)
+    assert said[said.index("Not updated:") + 1] == f"pytest <9.0.1,>=9: change it by hand, then: uv lock --project {repo}"
+    assert said[-1].startswith("To install: bootstrap")
+
+
+def test_update_says_when_there_is_nothing_to_update(repo, capsys):
+    _, out, _ = run(repo, capsys, "--update", "rich")   # up to date
+    assert lines(out)[-2:] == ["Nothing to update: the pins named are up to date.",
+                               "To install: bootstrap (then commit, push, and run it on the other machines)"]
+    assert "Not checked (teach bin/bootstrap-outdated.py where their releases are)" in lines(out)   # still said
+
+
+@pytest.fixture
+def with_uv_build(repo):
+    pyproject = repo / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + '[build-system]\nrequires = ["uv_build>=1.0,<1.1"]\n')
+    return repo
+
+
+def test_uv_build_follows_the_uv_the_update_writes(with_uv_build, capsys):
+    _, out, _ = run(with_uv_build, capsys)
+    assert "uv_build build-system <1.1,>=1.0 <1.2,>=1.1 ?" in lines(out)   # uv moves to 1.1.0: uv_build with it
+    assert f"uv_build: follows uv 1.1.0 ({with_uv_build / 'versions.yml'})" in lines(out)
+
+
+def test_naming_uv_moves_uv_build_too(with_uv_build, capsys):
+    _, out, _ = run(with_uv_build, capsys, "--update", "uv")
+    pyproject = (with_uv_build / "pyproject.toml").read_text()
+    assert 'requires = ["uv_build>=1.1,<1.2"]' in pyproject and "ruff==0.1.0" in pyproject
+    assert "uv_build >=1.1,<1.2" in lines(out)
+
+
+def test_uv_build_stays_when_other_pins_are_named(with_uv_build, capsys):
+    run(with_uv_build, capsys, "--update", "ruff")
+    assert 'requires = ["uv_build>=1.0,<1.1"]' in (with_uv_build / "pyproject.toml").read_text()
