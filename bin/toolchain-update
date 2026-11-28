@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The report of toolchain-outdated, then writes the newer versions: into versions.yml (with uv's installer
-# checksum) and pyproject.toml (then uv lock). Writes nothing if a lookup failed. Check with git diff.
+# checksum) and pyproject.toml (then uv lock). Writes nothing if a lookup or a write failed. Check with git diff.
 #
 #   toolchain-update
 set -euo pipefail

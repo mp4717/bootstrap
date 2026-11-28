@@ -98,6 +98,11 @@ class Report:
         """One line for every file it writes; one space: in line with the tables."""
         self.out.print(Text.assemble(" ", ("To update: ", "dim"), update_prog))
 
+    def not_written(self, error: str) -> None:
+        self.err.print(Text("Could not be written:", style="bold red"))
+        self.err.print(Text(f"  {error}"), soft_wrap=True)
+        self.err.print(Text("Nothing updated: every file is as it was.", style="bold red"))
+
     def failed(self, lines: list[str], nothing_updated: bool) -> None:
         self.err.print(Text("Could not be checked:", style="bold red"))
         for line in lines:

@@ -5,12 +5,15 @@ prints the report (toolchain.report).
 Pre-releases and yanked releases don't count. "Waiting" is the time since the first release newer than the pin came out.
 Changes nothing, except with --update: then it writes everything that is behind (versions and their checksums into a
 versions.yml, exact == requirements into a pyproject.toml, collection versions into a requirements.yml) and runs uv lock for
-every pyproject.toml, or writes nothing at all if a lookup failed. A versions.yml entry that looks like a version and has no
-source is reported as not checked, so a new pin can't be forgotten; a source whose entry isn't in the file is an error.
+every pyproject.toml. All or nothing: it fetches the new checksums first (the report alone doesn't need them) and writes
+nothing if a lookup or a checksum failed; if a write fails (uv lock, say), every file it touched is put back as it was. A
+versions.yml entry that looks like a version and has no source is reported as not checked, so a new pin can't be forgotten; a
+source whose entry isn't in the file is an error.
 """
 
 import argparse
 import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -38,10 +41,14 @@ VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: che
 
 @dataclass
 class Write:
-    """What --update does to one file, and what the report says it did ("uv 1.1.0"; nothing for a checksum)."""
+    """What --update does to one file, and what the report says it did ("uv 1.1.0"; nothing for a checksum). checksums:
+    (pin, fetch) for each new checksum, fetched before any file is written; touches: every file write() may change (a
+    pyproject.toml's uv.lock too), put back if a write fails."""
     path: Path
     write: Callable[[], None]
     said: list[str] = field(default_factory=list)
+    checksums: list[tuple[str, Callable[[], None]]] = field(default_factory=list)
+    touches: list[Path] = field(default_factory=list)
 
 
 class Check:
@@ -79,6 +86,7 @@ class Check:
         entries: dict[str, str] = {}
         blocks: dict[str, dict[str, str]] = {}
         said: list[str] = []
+        pending: list[tuple[str, Callable[[], None]]] = []   # (entry, fetch its new checksums)
 
         def lookup(entry: str, source: Source, pinned: str) -> None:
             releases = source.releases(pinned, self.fetch, self.run)
@@ -90,9 +98,14 @@ class Check:
             if found := newer(releases, pinned):
                 release, pin.since = found
                 pin.behind = True
-                if checksum:
-                    digests = checksum.digests(source, release, list(versions.blocks.get(checksum.entry, {})), self.fetch)
-                    (entries if isinstance(digests, str) else blocks)[checksum.entry] = digests
+                if checksum:   # fetched by --update only (fetch_checksums): the report doesn't need it
+                    keys = list(versions.blocks.get(checksum.entry, {}))
+
+                    def fetch(c=checksum, r=release, k=keys) -> None:
+                        digests = c.digests(source, r, k, self.fetch)
+                        (entries if isinstance(digests, str) else blocks)[c.entry] = digests
+
+                    pending.append((entry, fetch))
                 entries[entry] = source.value(release)
                 said.append(f"{pin.name} {entries[entry]}")
 
@@ -107,7 +120,7 @@ class Check:
         self.unchecked += [f"{path.name}: {entry}" for entry, value in versions.entries.items()
                            if entry not in file.pins and entry not in checksums and VERSION.fullmatch(value)]
         if entries:
-            self.writes.append(Write(path, lambda: write_versions(path, entries, blocks), said))
+            self.writes.append(Write(path, lambda: write_versions(path, entries, blocks), said, pending, [path]))
 
     def pyproject(self, file: Pyproject) -> None:
         """A pyproject.toml's requirements, a table per section (dependencies, [<extra>], each dependency group,
@@ -131,7 +144,7 @@ class Check:
                 write_requirements(path, changes)
             self.run(["uv", "lock", "--project", str(path.parent)])
 
-        self.writes.append(Write(path, write, said))
+        self.writes.append(Write(path, write, said, touches=[path, path.parent / "uv.lock"]))
 
     def requirement(self, path: Path, text: str, req: Requirement, pins: list[Pin], changes: dict[str, str],
                     said: list[str]) -> None:
@@ -193,7 +206,30 @@ class Check:
         self.table(str(path), pins)
         self.unchecked += [f"{path.name}: {name}" for name in unpinned]
         if values:
-            self.writes.append(Write(path, lambda: write_collections(path, values), said))
+            self.writes.append(Write(path, lambda: write_collections(path, values), said, touches=[path]))
+
+    def fetch_checksums(self) -> None:
+        """The new checksums of the pins that move, before anything is written; a failure is one of `failed`."""
+        for w in self.writes:
+            for name, fetch in w.checksums:
+                self.look(name, f"{name} checksums", fetch)
+
+    def write(self) -> str | None:
+        """Every file, or none: after a failed write, every file a write touches is put back as it was (a new one
+        removed). What went wrong, or None."""
+        saved = {path: path.read_bytes() if path.exists() else None for w in self.writes for path in w.touches}
+        for w in self.writes:
+            try:
+                w.write()
+            except Exception as exc:
+                for path, content in saved.items():
+                    if content is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_bytes(content)
+                detail = exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else ""
+                return f"{tilde(w.path)}: {type(exc).__name__}: {exc}" + (f" ({detail})" if detail else "")
+        return None
 
 
 def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requirements], repo: Path, prog: str,
@@ -214,8 +250,14 @@ def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requi
         report.not_checked(source, check.unchecked)
     can_write = any(w.said for w in check.writes)
     if args.update and not check.failed:   # all or nothing: never one pin moved while another couldn't be checked
+        with report.lookups(progress) as show:
+            check.show = show
+            check.fetch_checksums()
+    if args.update and not check.failed:
+        if error := check.write():
+            report.not_written(error)
+            return 2
         for w in check.writes:
-            w.write()
             if w.said:
                 report.updated(w.path, w.said)
     elif can_write and not args.update:

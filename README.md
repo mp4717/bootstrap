@@ -43,7 +43,7 @@ repo's own.
 `bin/toolchain-outdated` lists every pin (in `versions.yml` and `pyproject.toml`; where each is published:
 `bin/toolchain-outdated.py`) and which are behind their latest release. `bin/toolchain-update` writes the
 newer versions: into `versions.yml`, with uv's installer checksum (one script for every platform), and
-into `pyproject.toml`, then runs `uv lock`. It writes nothing if a lookup failed. Check with `git diff`,
+into `pyproject.toml`, then runs `uv lock`. It writes nothing if a lookup or a write failed. Check with `git diff`,
 run `bin/setup-toolchain` and `bin/toolchain-test`, commit, then run `bin/setup-toolchain` on the other
 machines.
 

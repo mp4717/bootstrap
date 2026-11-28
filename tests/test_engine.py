@@ -1,6 +1,7 @@
 """toolchain.engine on small made-up repos with made-up release listings; never contacts a server."""
 
 import json
+import subprocess
 from datetime import UTC, datetime
 
 from toolchain import engine
@@ -213,3 +214,50 @@ def test_update_writes_the_newer_collection_versions(tmp_path, capsys):
     assert code == 0
     assert requirements.read_text() == REQUIREMENTS.replace('version: "1.0.0"', 'version: "2.0.0"')
     assert f"Updated {requirements}:\n  community.general 2.0.0\n" in out
+
+
+def test_the_report_alone_fetches_no_checksum(tmp_path, capsys):
+    # the checksums are fetched by --update only: the report needs just the releases
+    (tmp_path / "versions.yml").write_text(RESTIC)
+    url = "https://github.com/restic/restic/releases/download/v0.20.0/SHA256SUMS"
+    pages = {u: page for u, page in RESTIC_PAGES.items() if u != url}
+    code, out, err = check(tmp_path, capsys, RESTIC_FILES, pages=pages)
+    assert code == 0 and err == ""
+    assert "restic/restic GitHub release 0.19.1 0.20.0 13 days" in lines(out)
+    assert lines(out)[-1] == "To update: x-update"
+
+
+def test_a_failed_write_leaves_every_file_as_it_was(tmp_path, capsys):
+    versions, pyproject, lock = tmp_path / "versions.yml", tmp_path / "pyproject.toml", tmp_path / "uv.lock"
+    versions.write_text('tool_version: "1.0.0"\n')
+    pyproject.write_text('[project]\nname = "x"\ndependencies = ["pytest==9.0.0"]\n')
+    lock.write_text("the lock\n")
+    files = [VersionsFile("versions.yml", {"tool_version": PyPI("tool")}), Pyproject("pyproject.toml")]
+    pages = {"https://pypi.org/pypi/tool/json": pypi_page({"1.0.0": "2026-01-01", "1.1.0": "2026-11-01"}),
+             "https://pypi.org/pypi/pytest/json": pypi_page({"9.0.0": "2026-01-01", "9.1.0": "2026-11-01"})}
+
+    def uv_lock_fails(argv):   # after the versions.yml and the pyproject.toml were written, and with uv.lock half done
+        lock.write_text("half a lock\n")
+        raise subprocess.CalledProcessError(1, argv, stderr="error: No solution found\n")
+
+    code, out, err = check(tmp_path, capsys, files, "--update", pages=pages, run=uv_lock_fails)
+    assert code == 2
+    assert versions.read_text() == 'tool_version: "1.0.0"\n'
+    assert pyproject.read_text() == '[project]\nname = "x"\ndependencies = ["pytest==9.0.0"]\n'
+    assert lock.read_text() == "the lock\n"
+    assert "Updated" not in out
+    assert f"{pyproject}: CalledProcessError" in " ".join(err.split()) and "No solution found" in err
+    assert "Nothing updated" in err
+
+
+def test_a_new_lock_file_is_removed_when_a_write_fails(tmp_path, capsys):
+    pyproject, lock = tmp_path / "pyproject.toml", tmp_path / "uv.lock"
+    pyproject.write_text('[project]\nname = "x"\ndependencies = ["pytest==9.0.0"]\n')
+    pages = {"https://pypi.org/pypi/pytest/json": pypi_page({"9.0.0": "2026-01-01", "9.1.0": "2026-11-01"})}
+
+    def uv_lock_fails(argv):
+        lock.write_text("half a lock\n")
+        raise subprocess.CalledProcessError(1, argv)
+
+    code, _, _ = check(tmp_path, capsys, [Pyproject("pyproject.toml")], "--update", pages=pages, run=uv_lock_fails)
+    assert code == 2 and not lock.exists()
