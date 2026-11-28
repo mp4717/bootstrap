@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 
 PATH_LINES = ('# Added by bootstrap: uv, Python and the tools they install live here\n'
@@ -29,22 +31,87 @@ def test_says_which_uv_it_found(run_bootstrap):
 
 
 def test_keeps_a_python_already_pinned(run_bootstrap):
-    python3 = run_bootstrap.home / ".local/bin/python3"
-    python3.write_text(f'#!/bin/bash\necho {run_bootstrap.python_version}\n')
-    python3.chmod(0o755)
+    run_bootstrap.install_python()
     result = run_bootstrap()
     assert result.returncode == 0, result.stdout + result.stderr
     assert run_bootstrap.uv == []
     assert re.search(rf"^✓ Python +{re.escape(run_bootstrap.python_version)} +~/\.local/bin/python3$", result.stdout, re.MULTILINE)
 
 
+@pytest.mark.parametrize("command", ["python", "python3"])
+@pytest.mark.parametrize("damage", ["missing", "wrong-version", "not-executable", "broken-link"])
+def test_repairs_python_commands(run_bootstrap, command, damage):
+    run_bootstrap.install_python()
+    path = run_bootstrap.home / ".local/bin" / command
+    if damage == "missing":
+        path.unlink()
+    elif damage == "wrong-version":
+        path.write_text('#!/bin/bash\necho 3.13.0\n')
+    elif damage == "not-executable":
+        path.chmod(0o644)
+    else:
+        path.unlink()
+        path.symlink_to(path.parent / "missing-python")
+    result = run_bootstrap()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(run_bootstrap.uv) == 1 and run_bootstrap.uv[0].startswith("python install ")
+    result = run_bootstrap()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_bootstrap.uv == []   # both names were repaired, so the next run needs no install
+
+
+def test_stops_when_python_install_does_not_restore_both_commands(run_bootstrap):
+    run_bootstrap.install_python()
+    (run_bootstrap.home / ".local/bin/python").unlink()
+    result = run_bootstrap(extra_env={"BOOTSTRAP_TEST_SKIP_PYTHON_INSTALL": "1"})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "must be available as python and python3" in result.stderr
+    assert not re.search(r"^✓ Python", result.stdout, re.MULTILINE)
+
+
 def test_says_where_ansible_is(run_bootstrap):
-    ansible = run_bootstrap.home / ".local/bin/ansible"
-    ansible.write_text("#!/bin/bash\n")
-    ansible.chmod(0o755)
     result = run_bootstrap()
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"^✓ Ansible +\S+ +~/\.local/bin/ansible  ansible-core$", result.stdout, re.MULTILINE)
+
+
+@pytest.mark.parametrize("command", ["ansible", "ansible-playbook", "ansible-vault", "ansible-galaxy", "ansible-inventory"])
+def test_repairs_missing_ansible_commands_even_when_the_environment_is_pinned(run_bootstrap, command):
+    (run_bootstrap.home / ".local/bin" / command).unlink()
+    result = run_bootstrap()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_bootstrap.uv[-1].startswith("tool install --force ")
+    result = run_bootstrap()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_bootstrap.uv == []
+
+
+@pytest.mark.parametrize("damage", ["broken-link", "wrong-target", "not-executable", "fails"])
+def test_repairs_broken_ansible_commands(run_bootstrap, damage, tmp_path):
+    path = run_bootstrap.home / ".local/bin/ansible-playbook"
+    if damage in ("broken-link", "wrong-target"):
+        path.unlink()
+        target = tmp_path / "other-ansible-playbook"
+        if damage == "wrong-target":
+            target.write_text("#!/bin/bash\nexit 0\n")
+            target.chmod(0o755)
+        path.symlink_to(target)
+    elif damage == "not-executable":
+        path.chmod(0o644)
+    else:
+        path.write_text("#!/bin/bash\nexit 1\n")
+    result = run_bootstrap()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_bootstrap.uv[-1].startswith("tool install --force ")
+    assert path.samefile(run_bootstrap.tools / "ansible-core/bin/ansible-playbook")
+
+
+def test_stops_when_ansible_install_does_not_restore_the_commands(run_bootstrap):
+    (run_bootstrap.home / ".local/bin/ansible-playbook").unlink()
+    result = run_bootstrap(extra_env={"BOOTSTRAP_TEST_SKIP_ANSIBLE_INSTALL": "1"})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "did not provide working commands" in result.stderr
+    assert not re.search(r"^✓ Ansible", result.stdout, re.MULTILINE)
 
 
 def test_installs_only_ansible_core_when_another_is_found(run_bootstrap):
@@ -91,10 +158,29 @@ def test_path_check_ignores_its_own_path_real_bash(run_bootstrap):
 def test_bash_prefers_bash_profile(run_bootstrap):
     # bash -l reads ~/.bash_profile and then ignores ~/.profile (Fedora has one)
     (run_bootstrap.home / ".bash_profile").write_text("# distro default\n")
+    (run_bootstrap.home / ".bash_login").write_text("# ignored\n")
     result = run_bootstrap(found=False, shell="/bin/bash")
     assert result.returncode == 0, result.stdout + result.stderr
     assert (run_bootstrap.home / ".bash_profile").read_text() == "# distro default\n" + PATH_LINES
+    assert (run_bootstrap.home / ".bash_login").read_text() == "# ignored\n"
     assert not (run_bootstrap.home / ".profile").exists()
+
+
+def test_bash_uses_bash_login_before_profile(run_bootstrap):
+    login = run_bootstrap.home / ".bash_login"
+    profile = run_bootstrap.home / ".profile"
+    login.write_text("# my login profile\n")
+    profile.write_text("# ignored\n")
+    for _ in range(2):
+        result = run_bootstrap(found=False, shell="/bin/bash")
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert login.read_text() == "# my login profile\n" + PATH_LINES
+    assert profile.read_text() == "# ignored\n"
+    assert not (run_bootstrap.home / ".bash_profile").exists()
+    result = subprocess.run(["/bin/bash", "-lc", 'case ":$PATH:" in *":$HOME/.local/bin:"*) exit 0 ;; *) exit 1 ;; esac'],
+                            env={"HOME": str(run_bootstrap.home), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
+                            check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_keeps_its_own_uv_at_the_pin(run_bootstrap):

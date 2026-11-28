@@ -14,15 +14,37 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 # What bootstrap, the fake installer and the fakes call; whichever exist on this host
 HOST_TOOLS = ("bash", "sh", "env", "sed", "awk", "grep", "mktemp", "rm", "cat", "mkdir", "chmod", "basename", "dirname",
-              "readlink", "id", "shasum", "sha256sum")
+              "readlink", "id", "shasum", "sha256sum", "cp", "ln")
+ANSIBLE_COMMANDS = ("ansible", "ansible-playbook", "ansible-vault", "ansible-galaxy", "ansible-inventory")
 
 
 def fake_uv(version):
     """A fake uv at that version: logs what it installs, knows its tool folder."""
-    return ('#!/bin/bash\n'
-            f'case "$*" in "tool dir") echo "$BOOTSTRAP_TEST_TOOLS" ;; "--version") echo "uv {version} (fake)" ;;'
-            ' "python install "*|"tool install "*|"tool uninstall "*) echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG" ;;'
-            ' *) exit 9 ;; esac\n')
+    return f'''#!/bin/bash
+set -eu
+case "$*" in
+  "tool dir") echo "$BOOTSTRAP_TEST_TOOLS" ;;
+  "--version") echo "uv {version} (fake)" ;;
+  "python install "*)
+    echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG"
+    [[ "${{BOOTSTRAP_TEST_SKIP_PYTHON_INSTALL:-0}}" == 0 ]] || exit 0
+    for command in python python3; do
+      rm -f "$HOME/.local/bin/$command"
+      cp "$BOOTSTRAP_TEST_PYTHON_STUB" "$HOME/.local/bin/$command"
+    done ;;
+  "tool install "*)
+    echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG"
+    [[ "${{BOOTSTRAP_TEST_SKIP_ANSIBLE_INSTALL:-0}}" == 0 ]] || exit 0
+    cp "$BOOTSTRAP_TEST_ANSIBLE_PYTHON_STUB" "$BOOTSTRAP_TEST_TOOLS/ansible-core/bin/python"
+    for command in {' '.join(ANSIBLE_COMMANDS)}; do
+      cp "$BOOTSTRAP_TEST_ANSIBLE_COMMAND_STUB" "$BOOTSTRAP_TEST_TOOLS/ansible-core/bin/$command"
+      chmod 755 "$BOOTSTRAP_TEST_TOOLS/ansible-core/bin/$command"
+      ln -sf "$BOOTSTRAP_TEST_TOOLS/ansible-core/bin/$command" "$HOME/.local/bin/$command"
+    done ;;
+  "tool uninstall "*) echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG" ;;
+  *) exit 9 ;;
+esac
+'''
 
 
 @pytest.fixture
@@ -37,17 +59,34 @@ def run_bootstrap(tmp_path):
     def pin(name):
         return re.search(rf'^{name}: "([^"]+)"', versions, re.MULTILINE).group(1)
 
-    # uv's tool folder, with the Python of its ansible-core: answers the version question with the pins
+    # The fake installers copy these into place, so post-install checks exercise what they changed.
+    def stub(name, script):
+        path = tmp_path / name
+        path.write_text("#!/bin/bash\n" + script + "\n")
+        path.chmod(0o755)
+        return path
+
+    python_stub = stub("python-stub", 'printf "%s\\n" "$BOOTSTRAP_TEST_PYTHON_VERSION"')
+    ansible_python_stub = stub("ansible-python-stub", 'printf "%s\\n" "$BOOTSTRAP_TEST_PINNED"')
+    ansible_command_stub = stub("ansible-command-stub", '[[ "$*" == --version ]]')
+
+    # uv's tool folder, with its Python and the commands linked into ~/.local/bin
     tools = tmp_path / "tools"
     python = tools / "ansible-core/bin/python"
     python.parent.mkdir(parents=True)
-    python.write_text('#!/bin/bash\nprintf "%s\\n" "$BOOTSTRAP_TEST_PINNED"\n')
-    python.chmod(0o755)
+    shutil.copy2(ansible_python_stub, python)
 
     home = tmp_path / "home"
     binaries = home / ".local/bin"
     binaries.mkdir(parents=True)
     own_uv = binaries / "uv"
+    for name in ANSIBLE_COMMANDS:
+        shutil.copy2(ansible_command_stub, python.parent / name)
+        (binaries / name).symlink_to(python.parent / name)
+
+    def install_python():
+        for name in ("python", "python3"):
+            shutil.copy2(python_stub, binaries / name)
 
     # The pinned uv installer (POSIX sh, as bootstrap runs it): logs that it ran, writes uv where it is told
     installer = tmp_path / "install.sh"
@@ -123,6 +162,10 @@ def run_bootstrap(tmp_path):
             "BOOTSTRAP_TEST_INSTALLER_LOG": str(installer_log),
             "BOOTSTRAP_TEST_CURL_LOG": str(curl_log),
             "BOOTSTRAP_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
+            "BOOTSTRAP_TEST_PYTHON_VERSION": pin("python_version"),
+            "BOOTSTRAP_TEST_PYTHON_STUB": str(python_stub),
+            "BOOTSTRAP_TEST_ANSIBLE_PYTHON_STUB": str(ansible_python_stub),
+            "BOOTSTRAP_TEST_ANSIBLE_COMMAND_STUB": str(ansible_command_stub),
             **(extra_env or {}),
         }
         result = subprocess.run(["/bin/bash", str(checkout / "bin/bootstrap")], cwd=tmp_path, env=env,
@@ -136,6 +179,7 @@ def run_bootstrap(tmp_path):
     run.own_uv = own_uv
     run.installer_sha256 = installer_sha256
     run.tools = tools
+    run.install_python = install_python
     run.python_version = pin("python_version")
     run.uv_version = pin("uv_version")
     run.checkout = checkout

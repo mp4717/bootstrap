@@ -90,10 +90,17 @@ fi
 ok uv "$UV_VERSION" "$own_uv"
 
 # 3. Python, pinned and uv-managed, as python / python3 / python3.x in ~/.local/bin (ahead of the system's)
-have_python="$("$HOME/.local/bin/python3" -c 'import platform; print(platform.python_version())' 2>/dev/null || true)"
-if [[ "$have_python" != "$PYTHON_VERSION" ]]; then
+python_ready() {
+  local command version
+  for command in python python3; do
+    version="$("$HOME/.local/bin/$command" -c 'import platform; print(platform.python_version())' 2>/dev/null)" || return 1
+    [[ "$version" == "$PYTHON_VERSION" ]] || return 1
+  done
+}
+if ! python_ready; then
   say "Installing Python $PYTHON_VERSION as python3"
   uv python install "$PYTHON_VERSION" --default --preview-features python-install-default   # --default: experimental in uv
+  python_ready || { echo "Python $PYTHON_VERSION must be available as python and python3 in $HOME/.local/bin" >&2; exit 1; }
 fi
 ok Python "$PYTHON_VERSION" "$HOME/.local/bin/python3"
 
@@ -105,15 +112,24 @@ if [[ -d "$tools/ansible" ]]; then
   say "Removing the ansible package (ansible-core replaces it)"
   uv tool uninstall ansible
 fi
-want="$ANSIBLE_CORE_VERSION $PYTHON_VERSION"
-have="$("$tools/ansible-core/bin/python" -c \
-  'import importlib.metadata as m, platform; print(m.version("ansible-core"), platform.python_version())' 2>/dev/null || true)"
-# On the same Python as python3 (a new pin reinstalls it)
-if [[ "$have" != "$want" ]]; then
+ansible_ready() {
+  local have command
+  have="$("$tools/ansible-core/bin/python" -c \
+    'import importlib.metadata as m, platform; print(m.version("ansible-core"), platform.python_version())' 2>/dev/null)" || return 1
+  [[ "$have" == "$ANSIBLE_CORE_VERSION $PYTHON_VERSION" ]] || return 1
+  # The environment alone isn't enough: callers need working links to its commands on PATH.
+  for command in ansible ansible-playbook ansible-vault ansible-galaxy ansible-inventory; do
+    [[ -x "$HOME/.local/bin/$command" && "$HOME/.local/bin/$command" -ef "$tools/ansible-core/bin/$command" ]] || return 1
+    "$HOME/.local/bin/$command" --version >/dev/null 2>&1 || return 1
+  done
+}
+# On the same Python as python3 (a new pin reinstalls it); missing or broken commands are repaired too.
+if ! ansible_ready; then
   say "Installing ansible-core $ANSIBLE_CORE_VERSION"
   uv tool install --force --managed-python --python "$PYTHON_VERSION" "ansible-core==$ANSIBLE_CORE_VERSION"
+  ansible_ready || { echo "ansible-core $ANSIBLE_CORE_VERSION did not provide working commands in $HOME/.local/bin" >&2; exit 1; }
 fi
-ok Ansible "$ANSIBLE_CORE_VERSION" "$(command -v ansible || echo "$tools/ansible-core")" "ansible-core"
+ok Ansible "$ANSIBLE_CORE_VERSION" "$HOME/.local/bin/ansible" "ansible-core"
 
 # 5. ~/.local/bin on PATH (Python, uv's tools): a new login shell may not search it
 # (zsh on macOS). Then that shell's profile file gets one line for it, once.
@@ -126,7 +142,8 @@ if ! env -i HOME="$HOME" USER="$login_user" LOGNAME="$login_user" SHELL="$shell"
   profile_file=''
   case "$(basename "$shell")" in
     zsh)  profile_file="$HOME/.zprofile" ;;
-    bash) if [[ -f "$HOME/.bash_profile" ]]; then profile_file="$HOME/.bash_profile"   # bash -l then skips ~/.profile
+    bash) if [[ -f "$HOME/.bash_profile" ]]; then profile_file="$HOME/.bash_profile"   # bash -l reads the first of these
+          elif [[ -f "$HOME/.bash_login" ]]; then profile_file="$HOME/.bash_login"
           else profile_file="$HOME/.profile"; fi ;;
     *)    # a shell whose profile file this script doesn't know (fish, say): the user adds the line
           # shellcheck disable=SC2016   # $HOME and $PATH are for the login shell
