@@ -13,9 +13,11 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-# The report's columns: each table fits them to its own content; Kind only where the pins have one (not in a pyproject.toml's
-# tables: all Python packages), Waiting only where a pin is behind. A pin's note goes below the table.
-COLUMNS = ("Pin", "Kind", "Pinned", "Latest", "Waiting")
+# The report's columns: each table fits them to its own content; Category only where the pins are in more than one (a
+# pyproject.toml's sections: each group of rows separated by a rule, its category on its first row), Kind only where the
+# pins have one (not in a pyproject.toml's table: all Python packages), Waiting only where a pin is behind. A pin's note goes
+# below the table.
+COLUMNS = ("Pin", "Category", "Kind", "Pinned", "Latest", "Waiting")
 
 
 @dataclass
@@ -27,10 +29,11 @@ class Pin:
     behind: bool = False
     since: datetime | None = None   # when the first newer release came out; None if unknown
     note: str = ""
+    category: str = ""   # a pyproject.toml's section: "dependencies", "dev group", …; "" elsewhere
 
 
 def tilde(text: str | Path) -> str:
-    """A path (or a heading: a path with " · section") as shown: the home folder as ~."""
+    """A path as shown: the home folder as ~."""
     home = str(Path.home())
     text = str(text)
     return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
@@ -64,19 +67,24 @@ class Report:
     def table(self, heading: str, pins: list[Pin]) -> None:
         if not pins:
             return
-        # the heading (<file's path>[ · <section>]) on its own line: a Table title wraps to the table's width
+        # the heading (the file's path) on its own line: a Table title wraps to the table's width
         self.out.print(Text(f" {tilde(heading)}"))   # one space: in line with the table's text and notes
         t = Table(box=box.HORIZONTALS, show_edge=True, header_style="dim", pad_edge=False)
+        categories = len({p.category for p in pins}) > 1
         kinds = any(p.kind for p in pins)
         waiting = any(p.behind for p in pins)   # all up to date: nothing to wait for
+        shown = {"Category": categories, "Kind": kinds, "Waiting": waiting}
         for header in COLUMNS:
-            if (header != "Kind" or kinds) and (header != "Waiting" or waiting):
+            if shown.get(header, True):
                 t.add_column(header, no_wrap=True, **({"justify": "right", "style": "dim"} if header == "Waiting" else {}))
-        for p in pins:
+        for i, p in enumerate(pins):
+            first = i == 0 or pins[i - 1].category != p.category   # of its category: says it
+            last = i == len(pins) - 1 or pins[i + 1].category != p.category   # a rule below it
             # Pinned's color says it: green up to date, yellow behind
-            t.add_row(Text(p.name), *([Text(p.kind, style="dim")] if kinds else []),
+            t.add_row(Text(p.name), *([Text(p.category if first else "", style="dim")] if categories else []),
+                      *([Text(p.kind, style="dim")] if kinds else []),
                       Text(p.pinned, style="yellow" if p.behind else "green"), Text(p.latest),
-                      *([self._waiting(p)] if waiting else []))
+                      *([self._waiting(p)] if waiting else []), end_section=categories and last)
         self.out.print(t)
         for p in pins:   # below the table, so a long note doesn't widen it; one space: in line with the table's text
             if p.note:

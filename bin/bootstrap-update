@@ -2,7 +2,8 @@
 # The report of bootstrap-outdated, then writes the newer versions: into versions.yml (with uv's installer
 # checksum) and pyproject.toml (then uv lock). Writes nothing if a lookup or a write failed. Check with git diff.
 #
-#   bootstrap-update
+#   bootstrap-update              every pin that is behind
+#   bootstrap-update pin ...      only these (names as in the Pin column; checksums move with their pin)
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"   # uv (bootstrap)
 repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"

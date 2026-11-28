@@ -43,7 +43,8 @@ repo's own.
 `bin/bootstrap-outdated` lists every pin (in `versions.yml` and `pyproject.toml`; where each is published:
 `bin/bootstrap-outdated.py`) and which are behind their latest release. `bin/bootstrap-update` writes the
 newer versions: into `versions.yml`, with uv's installer checksum (one script for every platform), and
-into `pyproject.toml`, then runs `uv lock`. It writes nothing if a lookup or a write failed. Check with `git diff`,
+into `pyproject.toml`, then runs `uv lock`; `bin/bootstrap-update <pin> ...` writes only the pins named (as in the
+Pin column). It writes nothing if a lookup or a write failed. Check with `git diff`,
 run `bin/bootstrap` and `bin/bootstrap-test`, commit, then run `bin/bootstrap` on the other
 machines.
 
@@ -54,5 +55,6 @@ bin/bootstrap-test    # the tests (fake uv and shells; nothing is downloaded)
 bin/bootstrap-lint    # ruff
 bin/bootstrap-outdated   # pins behind their latest release: bin/bootstrap-outdated.py's table, pins.engine's report
 bin/bootstrap-update     # writes the newer versions into versions.yml and pyproject.toml
+bin/bootstrap-update uv  # only the pins named (as in the Pin column), each with its checksum
 git config core.hooksPath githooks   # both before every commit
 ```

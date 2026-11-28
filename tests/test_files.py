@@ -60,11 +60,11 @@ private = { path = "../private" }
 '''
 
 
-def test_read_requirements_names_extras_in_brackets(tmp_path):
+def test_read_requirements_names_each_section_by_its_category(tmp_path):
     path = tmp_path / "pyproject.toml"
     path.write_text(PYPROJECT)
     assert files.read_requirements(path) == {
-        "dependencies": ["packaging==26.4"], "[dev]": ["pytest==9.2.0", "ruff==0.17.6"], "docs": ["mkdocs==1.0"],
+        "dependencies": ["packaging==26.4"], "dev extra": ["pytest==9.2.0", "ruff==0.17.6"], "docs group": ["mkdocs==1.0"],
         "build-system": ["uv_build>=0.13,<0.14"]}
 
 

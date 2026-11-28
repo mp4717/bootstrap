@@ -3,9 +3,10 @@
 prints the report (pins.report).
 
 Pre-releases and yanked releases don't count. "Waiting" is the time since the first release newer than the pin came out.
-Changes nothing, except with --update: then it writes everything that is behind (versions and their checksums into a
-versions.yml, exact == requirements into a pyproject.toml, collection versions into a requirements.yml) and runs uv lock for
-every pyproject.toml. All or nothing: it fetches the new checksums first (the report alone doesn't need them) and writes
+Changes nothing, except with --update: then it writes everything that is behind, or only the pins named after it (as the
+report's Pin column has them; case, and - against _, don't matter) — versions and their checksums into a versions.yml, exact
+== requirements into a pyproject.toml, collection versions into a requirements.yml — and runs uv lock for every
+pyproject.toml. A name that isn't a pin stops it before any lookup. All or nothing: it fetches the new checksums first (the report alone doesn't need them) and writes
 nothing if a lookup or a checksum failed; if a write fails (uv lock, say), every file it touched is put back as it was. A
 versions.yml entry that looks like a version and has no source is reported as not checked, so a new pin can't be forgotten; a
 source whose entry isn't in the file is an error.
@@ -53,17 +54,25 @@ class Write:
 
 class Check:
     """Looks up the pins of each file in turn; one source down doesn't hide what the others say. show(label) is called as
-    each lookup starts, table(heading, pins) as each file (or section) is done."""
+    each lookup starts (its label: the pin's name), table(heading, pins) as each file is done. only: the canonical names of
+    the pins --update may write (None: every pin); dry: show each label but look nothing up (the names of the pins)."""
 
     def __init__(self, repo: Path, fetch: Fetch, run: Run, show: Callable[[str], None],
-                 table: Callable[[str, list[Pin]], None]):
+                 table: Callable[[str, list[Pin]], None], only: set[str] | None = None, dry: bool = False):
         self.repo, self.fetch, self.run, self.show, self.table = repo, fetch, run, show, table
+        self.only, self.dry = only, dry
         self.writes: list[Write] = []
         self.unchecked: list[str] = []
         self.failed: list[str] = []
 
+    def wanted(self, name: str) -> bool:
+        """Whether --update may write this pin."""
+        return self.only is None or canonicalize_name(name) in self.only
+
     def look(self, name: str, label: str, lookup: Callable[[], None]) -> None:
         self.show(label)
+        if self.dry:
+            return
         try:
             lookup()
         except Exception as exc:   # one source down doesn't hide what the others say
@@ -98,6 +107,8 @@ class Check:
             if found := newer(releases, pinned):
                 release, pin.since = found
                 pin.behind = True
+                if not self.wanted(pin.name):
+                    return
                 if checksum:   # fetched by --update only (fetch_checksums): the report doesn't need it
                     keys = list(versions.blocks.get(checksum.entry, {}))
 
@@ -123,21 +134,21 @@ class Check:
             self.writes.append(Write(path, lambda: write_versions(path, entries, blocks), said, pending, [path]))
 
     def pyproject(self, file: Pyproject) -> None:
-        """A pyproject.toml's requirements, a table per section (dependencies, [<extra>], each dependency group,
-        build-system); the heading is the file's path, with the section when the file has more than one. A requirement
-        from elsewhere ([tool.uv.sources]: a path, a git repo) isn't checked."""
+        """A pyproject.toml's requirements in one table, headed by the file's path, in the order of its sections
+        (dependencies, each extra, each dependency group, build-system), each pin with its section as its category. A
+        requirement from elsewhere ([tool.uv.sources]: a path, a git repo) isn't checked."""
         path = self.repo / file.path
         sections = read_requirements(path)
         elsewhere = {canonicalize_name(name) for name in uv_sources(path)}
         changes: dict[str, str] = {}   # requirement as written -> as --update writes it
         said: list[str] = []
+        pins: list[Pin] = []
         for section, texts in sections.items():
-            pins: list[Pin] = []
             for text in texts:
                 req = Requirement(text)
                 if canonicalize_name(req.name) not in elsewhere:
-                    self.look(text, req.name, lambda t=text, r=req, p=pins: self.requirement(path, t, r, p, changes, said))
-            self.table(f"{path} · {section}" if len(sections) > 1 else str(path), pins)
+                    self.look(text, req.name, lambda t=text, r=req, s=section: self.requirement(path, t, r, s, pins, changes, said))
+        self.table(str(path), pins)
 
         def write() -> None:   # the lock file, even with no requirement moved: it follows the pyproject.toml
             if changes:
@@ -146,14 +157,15 @@ class Check:
 
         self.writes.append(Write(path, write, said, touches=[path, path.parent / "uv.lock"]))
 
-    def requirement(self, path: Path, text: str, req: Requirement, pins: list[Pin], changes: dict[str, str],
-                    said: list[str]) -> None:
+    def requirement(self, path: Path, text: str, req: Requirement, category: str, pins: list[Pin],
+                    changes: dict[str, str], said: list[str]) -> None:
         """Behind once a newer release is out (a range or a wildcard: once the latest is outside it). --update moves an
         exact == pin; anything else is left to be changed by hand."""
         releases = pypi(req.name, self.fetch)
         specs = list(req.specifier)
         exact = specs[0].version if len(specs) == 1 and specs[0].operator == "==" and "*" not in specs[0].version else None
-        pin = Pin(req.name, "", specs[0].version if len(specs) == 1 and specs[0].operator == "==" else str(req.specifier))
+        pin = Pin(req.name, "", specs[0].version if len(specs) == 1 and specs[0].operator == "==" else str(req.specifier),
+                  category=category)
         if latest := newest(releases):
             pin.latest = latest.name
         if exact:
@@ -164,11 +176,11 @@ class Check:
         if found:
             release, pin.since = found
             pin.behind = True
-            if exact:
+            if not exact:
+                pin.note = f"change it by hand, then: uv lock --project {tilde(path.parent)}"
+            elif self.wanted(req.name):
                 changes[text] = text.replace(f"=={exact}", f"=={release.name}")
                 said.append(f"{req.name} {release.name}")
-            else:
-                pin.note = f"change it by hand, then: uv lock --project {tilde(path.parent)}"
         pins.append(pin)
 
     def collections(self, file: Requirements) -> None:
@@ -197,8 +209,9 @@ class Check:
             if found := newer(fits, version):
                 release, pin.since = found
                 pin.behind = True
-                values[name] = release.name
-                said.append(f"{name} {release.name}")
+                if self.wanted(name):
+                    values[name] = release.name
+                    said.append(f"{name} {release.name}")
             pins.append(pin)
 
         for name, version in pinned.items():
@@ -240,10 +253,22 @@ def main(argv: list[str] | None, *, files: list[VersionsFile | Pyproject | Requi
     to teach about a new one; progress: told each lookup as it starts (instead of a spinner)."""
     parser = argparse.ArgumentParser(prog=prog, description="List the pinned versions, and which are behind.")
     parser.add_argument("--update", action="store_true", help="write the newer versions (and their checksums) into the files")
+    parser.add_argument("pins", nargs="*", metavar="pin", help="with --update: write only these (as the Pin column has them)")
     args = parser.parse_args(argv)
+    only = None
+    if args.pins:
+        if not args.update:
+            parser.error(f"name pins only to write them: {update_prog} {' '.join(args.pins)}")
+        names: set[str] = set()   # every pin's name, from the files alone: nothing is looked up
+        dry = Check(repo, fetch, run, lambda label: names.add(canonicalize_name(label)), lambda *_: None, dry=True)
+        for file in files:
+            dry.file(file)
+        only = {canonicalize_name(name) for name in args.pins}
+        if unknown := [name for name in args.pins if canonicalize_name(name) not in names]:
+            parser.error(f"not a pin: {', '.join(unknown)} (the names are in the Pin column of {prog})")
     report = Report(now or datetime.now(UTC))
     with report.lookups(progress) as show:
-        check = Check(repo, fetch, run, show, report.table)
+        check = Check(repo, fetch, run, show, report.table, only)
         for file in files:
             check.file(file)
     if check.unchecked:

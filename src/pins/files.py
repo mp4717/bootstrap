@@ -51,13 +51,14 @@ def write_versions(path: Path, entries: dict[str, str], blocks: dict[str, dict[s
 
 
 def read_requirements(path: Path) -> dict[str, list[str]]:
-    """A pyproject.toml's requirements by section: dependencies, [<extra>] for each optional-dependencies extra, each
-    dependency group by its name, build-system. Empty sections are left out."""
+    """A pyproject.toml's requirements by section, named as the report's Category column shows it: dependencies,
+    "<name> extra" for each optional-dependencies extra, "<name> group" for each dependency group, build-system. Empty
+    sections are left out."""
     project = tomllib.loads(path.read_text())
     sections = {
         "dependencies": project.get("project", {}).get("dependencies", []),
-        **{f"[{extra}]": reqs for extra, reqs in project.get("project", {}).get("optional-dependencies", {}).items()},
-        **{name: [r for r in reqs if isinstance(r, str)] for name, reqs in project.get("dependency-groups", {}).items()},
+        **{f"{extra} extra": reqs for extra, reqs in project.get("project", {}).get("optional-dependencies", {}).items()},
+        **{f"{name} group": [r for r in reqs if isinstance(r, str)] for name, reqs in project.get("dependency-groups", {}).items()},
         "build-system": project.get("build-system", {}).get("requires", []),
     }
     return {name: reqs for name, reqs in sections.items() if reqs}
