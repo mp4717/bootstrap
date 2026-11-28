@@ -51,7 +51,7 @@ def test_each_repo_has_its_own_keyring_entries(fakes):
 
 
 def test_lookup_treats_an_empty_entry_as_missing(fakes):
-    # an empty keyring entry would otherwise count as found: setup-backup would never offer --store again
+    # an empty keyring entry would otherwise count as found: backup-setup would never offer --store again
     fakes("uname", "#!/bin/bash\necho Darwin\n")
     fakes("security", "#!/bin/bash\necho\n")
     result = vault_pass(fakes, "backup", "--vault-id", "anna")
