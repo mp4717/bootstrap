@@ -1,6 +1,6 @@
 """Every pinned version of a repo, and which are behind their latest release, and for how long: the engine behind each
-*-outdated command. The repo declares its files and the sources of their pins (toolchain.pins); main() looks them up and
-prints the report (toolchain.report).
+*-outdated command. The repo declares its files and the sources of their pins (pins.sources); main() looks them up and
+prints the report (pins.report).
 
 Pre-releases and yanked releases don't count. "Waiting" is the time since the first release newer than the pin came out.
 Changes nothing, except with --update: then it writes everything that is behind (versions and their checksums into a
@@ -23,7 +23,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from toolchain.files import (
+from pins.files import (
     read_collections,
     read_requirements,
     read_versions,
@@ -32,9 +32,9 @@ from toolchain.files import (
     write_requirements,
     write_versions,
 )
-from toolchain.pins import Pyproject, Requirements, Source, VersionsFile
-from toolchain.releases import Fetch, Run, galaxy, http_fetch, newer, newest, pypi, run_command
-from toolchain.report import Pin, Report, tilde
+from pins.releases import Fetch, Run, galaxy, http_fetch, newer, newest, pypi, run_command
+from pins.report import Pin, Report, tilde
+from pins.sources import Pyproject, Requirements, Source, VersionsFile
 
 VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: checked, or listed as not checked
 
@@ -172,7 +172,7 @@ class Check:
         pins.append(pin)
 
     def collections(self, file: Requirements) -> None:
-        """The collections of an Ansible requirements.yml, compared with the latest release that runs on the toolchain's
+        """The collections of an Ansible requirements.yml, compared with the latest release that runs on bootstrap's
         ansible-core; the file's path is the heading. A collection without a version is reported as not checked."""
         path = self.repo / file.path
         try:

@@ -1,5 +1,5 @@
 """What a repo's *-outdated.py declares, as data: the files that hold its pins, where each pin of a versions.yml is
-published, and where the new checksums of a pin come from. bin/toolchain-outdated.py is an example; engine.main checks them."""
+published, and where the new checksums of a pin come from. bin/bootstrap-outdated.py is an example; engine.main checks them."""
 
 import hashlib
 import json
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from toolchain.releases import Fetch, Release, Run, github, pypi, uv_pythons
+from pins.releases import Fetch, Release, Run, github, pypi, uv_pythons
 
 # Checksums: where the new ones come from once a pin moves. `entry` is what they are written to in versions.yml: one line
 # (a str) or a block (a dict: one digest per key the block already has). Patterns take {version} (as 1.2.3), {tag} (the
@@ -161,6 +161,6 @@ class Pyproject:
 class Requirements:
     """An Ansible requirements.yml: its collections, from Ansible Galaxy, compared with the latest release that runs on
     the ansible_core_version of the versions.yml at `ansible_core_from`. Unlike the other paths, `ansible_core_from` is an
-    absolute Path: that file is in another repo (the toolchain's)."""
+    absolute Path: that file is in another repo (bootstrap's)."""
     path: str
     ansible_core_from: Path

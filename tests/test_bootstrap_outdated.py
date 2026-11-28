@@ -1,4 +1,4 @@
-"""bin/toolchain-outdated.py (the toolchain's own pins) on a made-up toolchain with made-up release listings; never contacts
+"""bin/bootstrap-outdated.py (bootstrap's own pins) on a made-up copy of this repo with made-up release listings; never contacts
 a server."""
 
 import hashlib
@@ -13,8 +13,8 @@ import pytest
 
 NOW = datetime(2026, 11, 14, 12, tzinfo=UTC)   # the made-up releases all came out at 12:00
 
-SCRIPT = Path(__file__).resolve().parents[1] / "bin/toolchain-outdated.py"
-_spec = importlib.util.spec_from_file_location("toolchain_outdated", SCRIPT)   # a script, not a module: loaded by its path
+SCRIPT = Path(__file__).resolve().parents[1] / "bin/bootstrap-outdated.py"
+_spec = importlib.util.spec_from_file_location("bootstrap_outdated", SCRIPT)   # a script, not a module: loaded by its path
 outdated = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(outdated)
 
@@ -38,7 +38,7 @@ ansible_core_version: "2.20.0"     # what runs playbooks
 new_tool: "4.5.6"
 ''',
         "pyproject.toml": '''[project]
-name = "toolchain"
+name = "bootstrap"
 dependencies = ["rich==15.0.0"]
 [project.optional-dependencies]
 dev = ["ruff==0.1.0", "pytest==9.0.0"]
@@ -86,7 +86,7 @@ def lines(text):
 
 def test_needs_no_other_repo(repo, capsys):
     code, out, _ = run(repo, capsys)
-    assert code == 0 and "To update: toolchain-update" in lines(out)
+    assert code == 0 and "To update: bootstrap-update" in lines(out)
     assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
 
 
@@ -109,7 +109,7 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         "ruff 0.1.0 0.2.0 7 days",
         "pytest 9.0.0 9.0.1 1 day",
     ]
-    assert lines(out)[-1] == "To update: toolchain-update"   # one line at the end, for every file; no summary
+    assert lines(out)[-1] == "To update: bootstrap-update"   # one line at the end, for every file; no summary
 
 
 def test_paths_in_the_home_folder_start_with_a_tilde(repo, capsys, monkeypatch):
@@ -180,7 +180,7 @@ def test_update_writes_nothing_when_a_lookup_failed(repo, capsys):
 def test_says_what_it_doesnt_check(repo, capsys):
     _, out, _ = run(repo, capsys)
     block = out.split("Not checked")[1].split("\n\n")[0].splitlines()
-    assert block[0] == " (teach bin/toolchain-outdated.py where their releases are)" and block[1:] == ["  versions.yml: new_tool"]
+    assert block[0] == " (teach bin/bootstrap-outdated.py where their releases are)" and block[1:] == ["  versions.yml: new_tool"]
 
 
 def test_prints_each_table_as_soon_as_its_group_is_looked_up(repo, capsys):

@@ -1,4 +1,4 @@
-"""toolchain.releases on made-up listings; never contacts a server."""
+"""pins.releases on made-up listings; never contacts a server."""
 
 import json
 from datetime import UTC, datetime
@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from toolchain import releases
-from toolchain.releases import Release
+from pins import releases
+from pins.releases import Release
 
 
 def release(version, day=None):

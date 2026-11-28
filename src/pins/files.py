@@ -20,7 +20,7 @@ class Versions:
 
 
 def read_versions(path: Path) -> Versions:
-    """A versions.yml as setup-toolchain reads it: `name: "value"` lines, and checksum blocks (name_sha256: with
+    """A versions.yml as bootstrap reads it: `name: "value"` lines, and checksum blocks (name_sha256: with
     `  key: "value"` lines below it)."""
     text = path.read_text()
     blocks = {m[1]: dict(re.findall(r'^  (\w+): *"([^"]*)"', m[2], re.MULTILINE)) for m in BLOCK.finditer(text)}

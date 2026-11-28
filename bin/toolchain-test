@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# Run the tests of setup-toolchain; options go straight to pytest.
-# The test environment and pytest cache live in ~/.cache/toolchain, outside the repo.
-set -euo pipefail
-export PATH="$HOME/.local/bin:$PATH"   # uv (setup-toolchain)
-cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
-export UV_PROJECT_ENVIRONMENT="$HOME/.cache/toolchain/venv"
-exec uv run --quiet --managed-python --extra dev pytest -o cache_dir="$HOME/.cache/toolchain/pytest" "$@"

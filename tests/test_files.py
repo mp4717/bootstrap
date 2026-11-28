@@ -1,8 +1,8 @@
-"""toolchain.files on made-up files."""
+"""pins.files on made-up files."""
 
 import pytest
 
-from toolchain import files
+from pins import files
 
 VERSIONS = '''restic_version: "0.1.0"   # from GitHub
 restic_sha256:   # per platform

@@ -26,7 +26,7 @@ class Release:
 
 
 def http_fetch(url: str) -> bytes:
-    headers = {"User-Agent": "toolchain-outdated"}
+    headers = {"User-Agent": "bootstrap-outdated"}
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token and url.startswith("https://api.github.com/"):   # optional: a higher rate limit
         headers["Authorization"] = f"Bearer {token}"

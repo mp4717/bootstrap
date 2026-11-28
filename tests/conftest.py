@@ -1,4 +1,4 @@
-"""Run the real bin/setup-toolchain against fake uv, curl, Ansible and login shells; never downloads anything.
+"""Run the real bin/bootstrap against fake uv, curl, Ansible and login shells; never downloads anything.
 
 The script runs on a sandboxed PATH: the fakes, then links to just the host tools it needs (HOST_TOOLS)."""
 
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-# What setup-toolchain, the fake installer and the fakes call; whichever exist on this host
+# What bootstrap, the fake installer and the fakes call; whichever exist on this host
 HOST_TOOLS = ("bash", "sh", "env", "sed", "awk", "grep", "mktemp", "rm", "cat", "mkdir", "chmod", "basename", "dirname",
               "readlink", "id", "shasum", "sha256sum")
 
@@ -20,15 +20,15 @@ HOST_TOOLS = ("bash", "sh", "env", "sed", "awk", "grep", "mktemp", "rm", "cat", 
 def fake_uv(version):
     """A fake uv at that version: logs what it installs, knows its tool folder."""
     return ('#!/bin/bash\n'
-            f'case "$*" in "tool dir") echo "$TOOLCHAIN_TEST_TOOLS" ;; "--version") echo "uv {version} (fake)" ;;'
-            ' "python install "*|"tool install "*|"tool uninstall "*) echo "$*" >> "$TOOLCHAIN_TEST_UV_LOG" ;;'
+            f'case "$*" in "tool dir") echo "$BOOTSTRAP_TEST_TOOLS" ;; "--version") echo "uv {version} (fake)" ;;'
+            ' "python install "*|"tool install "*|"tool uninstall "*) echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG" ;;'
             ' *) exit 9 ;; esac\n')
 
 
 @pytest.fixture
-def run_toolchain(tmp_path):
-    checkout = tmp_path / "toolchain"
-    for name in ("bin/setup-toolchain", "lib/pins.sh", "versions.yml"):   # nothing else: the script needs no other repo
+def run_bootstrap(tmp_path):
+    checkout = tmp_path / "bootstrap"
+    for name in ("bin/bootstrap", "lib/pins.sh", "versions.yml"):   # nothing else: the script needs no other repo
         dest = checkout / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, dest)
@@ -41,7 +41,7 @@ def run_toolchain(tmp_path):
     tools = tmp_path / "tools"
     python = tools / "ansible-core/bin/python"
     python.parent.mkdir(parents=True)
-    python.write_text('#!/bin/bash\nprintf "%s\\n" "$TOOLCHAIN_TEST_PINNED"\n')
+    python.write_text('#!/bin/bash\nprintf "%s\\n" "$BOOTSTRAP_TEST_PINNED"\n')
     python.chmod(0o755)
 
     home = tmp_path / "home"
@@ -49,10 +49,10 @@ def run_toolchain(tmp_path):
     binaries.mkdir(parents=True)
     own_uv = binaries / "uv"
 
-    # The pinned uv installer (POSIX sh, as setup-toolchain runs it): logs that it ran, writes uv where it is told
+    # The pinned uv installer (POSIX sh, as bootstrap runs it): logs that it ran, writes uv where it is told
     installer = tmp_path / "install.sh"
     installer.write_text('#!/bin/sh\n'
-                         'echo "UV_NO_MODIFY_PATH=$UV_NO_MODIFY_PATH" >> "$TOOLCHAIN_TEST_INSTALLER_LOG"\n'
+                         'echo "UV_NO_MODIFY_PATH=$UV_NO_MODIFY_PATH" >> "$BOOTSTRAP_TEST_INSTALLER_LOG"\n'
                          'dir="${UV_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"\n'   # where the real one installs
                          'mkdir -p "$dir"\n'
                          f"cat > \"$dir/uv\" <<'EOF'\n{fake_uv(pin('uv_version'))}EOF\n"
@@ -67,7 +67,7 @@ def run_toolchain(tmp_path):
     for name, script in {
         "uname": 'echo Darwin',
         "curl": ('[[ "$1 $2 $#" == "-LsSf -o 4" ]] || exit 9\n'
-                 'cat "$TOOLCHAIN_TEST_INSTALLER" > "$3"\necho "$4" >> "$TOOLCHAIN_TEST_CURL_LOG"'),
+                 'cat "$BOOTSTRAP_TEST_INSTALLER" > "$3"\necho "$4" >> "$BOOTSTRAP_TEST_CURL_LOG"'),
     }.items():
         path = fakes / name
         path.write_text("#!/bin/bash\n" + script + "\n")
@@ -80,11 +80,11 @@ def run_toolchain(tmp_path):
     elsewhere = tmp_path / "elsewhere"   # another uv's folder (Homebrew's, say)
     elsewhere.mkdir()
 
-    login_shell = tmp_path / "shells" / "zsh"   # setup-toolchain asks a login shell whether ~/.local/bin is searched
+    login_shell = tmp_path / "shells" / "zsh"   # bootstrap asks a login shell whether ~/.local/bin is searched
     login_shell.parent.mkdir()
     login_shell.write_text('#!/bin/bash\n[[ -e "$HOME/.found" ]]\n')   # runs with a clean environment
     login_shell.chmod(0o755)
-    fish = tmp_path / "shells" / "fish"   # a login shell setup-toolchain has no profile file for: its check fails
+    fish = tmp_path / "shells" / "fish"   # a login shell bootstrap has no profile file for: its check fails
     fish.write_text("#!/bin/bash\nexit 1\n")
     fish.chmod(0o755)
     uv_log = tmp_path / "uv.log"
@@ -117,15 +117,15 @@ def run_toolchain(tmp_path):
             "TMPDIR": str(tmp_path),
             "USER": "someone",
             "SHELL": str(shell or login_shell),
-            "TOOLCHAIN_TEST_TOOLS": str(tools),
-            "TOOLCHAIN_TEST_UV_LOG": str(uv_log),
-            "TOOLCHAIN_TEST_INSTALLER": str(installer),
-            "TOOLCHAIN_TEST_INSTALLER_LOG": str(installer_log),
-            "TOOLCHAIN_TEST_CURL_LOG": str(curl_log),
-            "TOOLCHAIN_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
+            "BOOTSTRAP_TEST_TOOLS": str(tools),
+            "BOOTSTRAP_TEST_UV_LOG": str(uv_log),
+            "BOOTSTRAP_TEST_INSTALLER": str(installer),
+            "BOOTSTRAP_TEST_INSTALLER_LOG": str(installer_log),
+            "BOOTSTRAP_TEST_CURL_LOG": str(curl_log),
+            "BOOTSTRAP_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
             **(extra_env or {}),
         }
-        result = subprocess.run(["/bin/bash", str(checkout / "bin/setup-toolchain")], cwd=tmp_path, env=env,
+        result = subprocess.run(["/bin/bash", str(checkout / "bin/bootstrap")], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, check=False)
         run.uv, run.curl, run.installer = (log.read_text().splitlines() if log.exists() else []
                                            for log in (uv_log, curl_log, installer_log))

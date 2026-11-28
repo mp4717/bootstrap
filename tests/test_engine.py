@@ -1,11 +1,11 @@
-"""toolchain.engine on small made-up repos with made-up release listings; never contacts a server."""
+"""pins.engine on small made-up repos with made-up release listings; never contacts a server."""
 
 import json
 import subprocess
 from datetime import UTC, datetime
 
-from toolchain import engine
-from toolchain.pins import AssetDigests, GitHub, PyPI, Pyproject, Requirements, SumsFile, VersionsFile
+from pins import engine
+from pins.sources import AssetDigests, GitHub, PyPI, Pyproject, Requirements, SumsFile, VersionsFile
 
 NOW = datetime(2026, 11, 14, 12, tzinfo=UTC)   # the made-up releases all came out at 12:00
 
@@ -63,9 +63,9 @@ def test_a_path_sourced_requirement_is_skipped(tmp_path, capsys):
     (tmp_path / "pyproject.toml").write_text('''[project]
 name = "x"
 [dependency-groups]
-dev = ["toolchain[dev]", "pytest==9.0.0"]
+dev = ["bootstrap[dev]", "pytest==9.0.0"]
 [tool.uv.sources]
-toolchain = { path = "../toolchain", editable = true }
+bootstrap = { path = "../bootstrap", editable = true }
 ''')
     pages = {"https://pypi.org/pypi/pytest/json": pypi_page({"9.0.0": "2026-01-01"})}
     code, out, _ = check(tmp_path, capsys, [Pyproject("pyproject.toml")], pages=pages)
@@ -186,10 +186,10 @@ REQUIREMENTS = '''collections:
 
 def check_collections(tmp_path, capsys, *argv):
     (tmp_path / "requirements.yml").write_text(REQUIREMENTS)
-    toolchain = tmp_path / "toolchain"   # the toolchain's versions.yml: the ansible-core the collections must run on
-    toolchain.mkdir()
-    (toolchain / "versions.yml").write_text('ansible_core_version: "2.22.0"\n')
-    files = [Requirements("requirements.yml", ansible_core_from=toolchain / "versions.yml")]
+    bootstrap = tmp_path / "bootstrap"   # bootstrap's versions.yml: the ansible-core the collections must run on
+    bootstrap.mkdir()
+    (bootstrap / "versions.yml").write_text('ansible_core_version: "2.22.0"\n')
+    files = [Requirements("requirements.yml", ansible_core_from=bootstrap / "versions.yml")]
     code, out, _ = check(tmp_path, capsys, files, *argv, pages=GALAXY_PAGES)
     return code, out, tmp_path / "requirements.yml"
 

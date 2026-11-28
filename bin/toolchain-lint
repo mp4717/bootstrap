@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Check the Python (src, tests, bin/toolchain-outdated.py) with ruff (settings in pyproject.toml).
-set -euo pipefail
-export PATH="$HOME/.local/bin:$PATH"   # uv (setup-toolchain)
-cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
-export UV_PROJECT_ENVIRONMENT="$HOME/.cache/toolchain/venv"
-exec uv run --quiet --managed-python --extra dev ruff check --cache-dir "$HOME/.cache/toolchain/ruff" src tests bin/toolchain-outdated.py

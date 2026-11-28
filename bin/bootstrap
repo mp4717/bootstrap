@@ -5,12 +5,12 @@
 # Needs nothing else: the repos that build on it run it first. Safe to run again: every step checks
 # first and only acts when needed.
 #
-#   bin/setup-toolchain
+#   bin/bootstrap
 set -euo pipefail
 
 repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 cd "$repo"
-[[ $# -eq 0 ]] || { echo 'Usage: setup-toolchain' >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo 'Usage: bootstrap' >&2; exit 2; }
 
 versions="$repo/versions.yml"
 # shellcheck source=../lib/pins.sh
@@ -52,7 +52,7 @@ if [[ "$os" == Linux ]]; then
   command -v secret-tool >/dev/null || { say "Installing secret-tool"; linux_install libsecret-tools libsecret; }
 fi
 
-# 2. uv, pinned: the toolchain's own, ~/.local/bin/uv, is the only one. Another uv anywhere on PATH stops it, even
+# 2. uv, pinned: this script's own, ~/.local/bin/uv, is the only one. Another uv anywhere on PATH stops it, even
 #    behind its own: the user's login shell may put that one first.
 own_uv="$HOME/.local/bin/uv"
 others=()
@@ -61,9 +61,9 @@ while IFS= read -r found; do
 done < <(type -ap uv)
 if [[ ${#others[@]} -gt 0 ]]; then
   for found in "${others[@]}"; do
-    echo "Another uv is at $found: remove it (brew uninstall uv, or your package manager), then run setup-toolchain again." >&2
+    echo "Another uv is at $found: remove it (brew uninstall uv, or your package manager), then run bootstrap again." >&2
   done
-  echo "The toolchain's own, $(tilde "$own_uv"), is to be the only uv." >&2
+  echo "The uv bootstrap installs, $(tilde "$own_uv"), is to be the only one." >&2
   exit 1
 fi
 # Missing or at another version (up or down): the pinned installer, checked, installs it there or replaces it. Not
@@ -99,7 +99,7 @@ ok Python "$PYTHON_VERSION" "$HOME/.local/bin/python3"
 
 # 4. ansible-core on that Python, pinned
 tools="$(uv tool dir)"
-# The toolchain used to install the whole ansible package (every collection) with ansible-lint, as the uv
+# This script (then setup-toolchain) used to install the whole ansible package (every collection) with ansible-lint, as the uv
 # tool "ansible": it holds the same commands, so it goes first
 if [[ -d "$tools/ansible" ]]; then
   say "Removing the ansible package (ansible-core replaces it)"
@@ -132,7 +132,7 @@ if ! env -i HOME="$HOME" USER="$login_user" LOGNAME="$login_user" SHELL="$shell"
           # shellcheck disable=SC2016   # $HOME and $PATH are for the login shell
           echo 'Add this line to your login shell'"'"'s profile: export PATH="$HOME/.local/bin:$PATH"' ;;
   esac
-  marker="# Added by setup-toolchain: uv, Python and the tools they install live here"
+  marker="# Added by bootstrap: uv, Python and the tools they install live here"
   if [[ -n "$profile_file" ]] && ! grep -qxF "$marker" "$profile_file" 2>/dev/null; then
     say "Adding ~/.local/bin to PATH in $(tilde "$profile_file") (open a new terminal for it)"
     printf '%s\n%s\n' "$marker" 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile_file"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The Ansible vault passwords of a repo that builds on the toolchain, in the OS keyring (Keychain /
-# secret-tool, which setup-toolchain installs on Linux); the master copies are in Proton Pass. Each repo
+# The Ansible vault passwords of a repo that builds on bootstrap, in the OS keyring (Keychain /
+# secret-tool, which bootstrap installs on Linux); the master copies are in Proton Pass. Each repo
 # has a vault-pass-client of its own that runs this with its name: Ansible calls that client with
 # --vault-id <id> (the "-client" name makes it pass the ID). Keyring entry: service <repo>-ansible-vault,
 # account <id>.

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Every pin of versions.yml and pyproject.toml, and which are behind their latest release, and for how long.
+# Where each is published: bin/bootstrap-outdated.py.
+#
+#   bootstrap-outdated    the report; changes nothing (bootstrap-update writes the newer versions)
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"   # uv (bootstrap)
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# The tests' environment (as bootstrap-test): packaging and rich, pinned in pyproject.toml
+export UV_PROJECT_ENVIRONMENT="$HOME/.cache/bootstrap/venv"
+exec uv run --quiet --managed-python --extra dev --project "$repo" python "$repo/bin/bootstrap-outdated.py" "$@"

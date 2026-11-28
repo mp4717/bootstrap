@@ -1,11 +1,11 @@
 [project]
-name = "toolchain"
+name = "bootstrap"
 version = "1.0.0"
-description = "The toolchain's engine for checking pins, and its tests"
+description = "The pins package (the engine of every *-outdated command) and the repo's tests"
 requires-python = "==3.13.*"
 dependencies = [
-    "packaging==26.4",   # bin/toolchain-outdated: versions and requirements as PyPI has them
-    "rich==15.0.0",   # bin/toolchain-outdated: the report's tables and colors
+    "packaging==26.4",   # bin/bootstrap-outdated: versions and requirements as PyPI has them
+    "rich==15.0.0",   # bin/bootstrap-outdated: the report's tables and colors
 ]
 
 [project.optional-dependencies]
@@ -17,6 +17,9 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pins"   # the package in src/pins: the engine of every *-outdated command
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
