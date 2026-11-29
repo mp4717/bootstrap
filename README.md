@@ -1,22 +1,37 @@
 # bootstrap
 
-The minimum the repos that build on it need to run, for a user on macOS, Ubuntu or Fedora, at pinned versions:
+The base tools that the repos building on it (machines, backup) need, at pinned versions, for the
+user who runs it, on macOS, Ubuntu or Fedora:
 
 - **uv**, as `~/.local/bin/uv`, from its official installer checked against a pinned SHA-256: the
   only uv (another one on PATH, Homebrew's say, stops it until removed); a new pin installs it again
 - **Python**, uv-managed, as `python` / `python3` in `~/.local/bin`
 - **ansible-core**, in its own uv tool environment on that Python: no collections (a repo that needs
-  some installs them itself, pinned) and no tools for working on the repos (ansible-lint: the
-  machines repo's)
+  some installs them itself, pinned) and no tools for working on the repos (ansible-lint: each repo
+  pins its own)
 - `~/.local/bin` on the login shell's PATH (one line in its profile file, added once)
 
+## Set up
+
+Clone it into the folder that holds (or will hold) the other repos, side by side: they find it as
+`../bootstrap`. Any folder works (`~/Infra` on the Mac, `/infra` on Fedora); here, `~/Infra`.
+
 ```bash
-git clone https://github.com/mp4717/bootstrap.git
-bootstrap/bin/bootstrap
+git clone https://github.com/mp4717/bootstrap.git ~/Infra/bootstrap
+~/Infra/bootstrap/bin/bootstrap
 ```
 
 Safe to run again: every step checks first and only acts when needed. Linux also gets `curl` and
-`secret-tool` (the keyring) from the distribution, with sudo.
+`secret-tool` (the keyring) from the distribution, with sudo. Open a new terminal afterwards if it
+added `~/.local/bin` to your PATH.
+
+## Update
+
+Nothing else pulls or runs this repo, so update it by hand, on each machine:
+
+```bash
+git -C ~/Infra/bootstrap pull --ff-only && ~/Infra/bootstrap/bin/bootstrap
+```
 
 ## Repos that build on it
 
@@ -46,16 +61,17 @@ repo's own.
 newer versions: into `versions.yml`, with uv's installer checksum (one script for every platform), and
 into `pyproject.toml`, then runs `uv lock`; `bin/bootstrap-update <pin> ...` writes only the pins named (as in the
 Pin column). It writes nothing if a lookup or a write failed. Check with `git diff`,
-run `bin/bootstrap` and `bin/bootstrap-test`, commit, then run `bin/bootstrap` on the other
-machines.
+run `bin/bootstrap` and `bin/bootstrap-test`, then commit and push. Then [update](#update) every
+other machine, and tell the friends who use the backup repo to do the same (its `backup-pull`
+leaves bootstrap alone).
 
 ## Development
 
 ```bash
-bin/bootstrap-test    # the tests (fake uv and shells; nothing is downloaded)
-bin/bootstrap-lint    # ruff
-bin/bootstrap-outdated   # pins behind their latest release: bin/bootstrap-outdated.py's table, pins.engine's report
-bin/bootstrap-update     # writes the newer versions into versions.yml and pyproject.toml
-bin/bootstrap-update uv  # only the pins named (as in the Pin column), each with its checksum
-git config core.hooksPath githooks   # both before every commit
+bin/bootstrap-test                   # the tests (fake uv and shells; nothing is downloaded)
+bin/bootstrap-lint                   # ruff
+bin/bootstrap-outdated               # pins behind their latest release: bin/bootstrap-outdated.py's table, pins.engine's report
+bin/bootstrap-update                 # writes the newer versions into versions.yml and pyproject.toml
+bin/bootstrap-update uv              # only the pins named (as in the Pin column), each with its checksum
+git config core.hooksPath githooks   # once: the tests and lint before every commit
 ```
