@@ -20,9 +20,10 @@ Safe to run again: every step checks first and only acts when needed. Linux also
 
 ## Repos that build on it
 
-They expect this repo next to their own clone, as `../bootstrap`, clone it there when it is missing,
-and run `bin/bootstrap` first. They read their uv and Python versions from `versions.yml`
-here instead of pinning them again. They also use:
+They expect this repo next to their own clone, as `../bootstrap`, cloned and set up (`bin/bootstrap`)
+on its own beforehand: they never clone, pull or run it, and stop with a hint when it is missing.
+They read their uv and Python versions from `versions.yml` here instead of pinning them again. They
+also use:
 
 - `bin/vault-pass <repo> --vault-id <id>` (or `--store <id>`): their Ansible vault passwords in the
   OS keyring. Each repo has a one-line `vault-pass-client` that runs it with its name, for Ansible.
