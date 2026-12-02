@@ -42,6 +42,16 @@ from pins.sources import Pyproject, Requirements, Source, VersionsFile
 VERSION = re.compile(r"\d+(\.\d+)+")   # an entry that looks like a version: checked, or listed as not checked
 
 
+def pinned_version(path: Path, project: str) -> str:
+    """The version a pyproject.toml's dependencies pin (==) `project` to; a LookupError if they don't."""
+    for text in read_requirements(path).get("dependencies", []):
+        req = Requirement(text)
+        specs = list(req.specifier)
+        if canonicalize_name(req.name) == canonicalize_name(project) and len(specs) == 1 and specs[0].operator == "==":
+            return specs[0].version
+    raise LookupError(f"no {project}==<version> in the dependencies of {tilde(path)}")
+
+
 @dataclass
 class Write:
     """What --update does to one file, and what the report says it did ("uv 1.1.0"; nothing for a checksum). checksums:
@@ -217,9 +227,9 @@ class Check:
         ansible-core; the file's path is the heading. A collection without a version is reported as not checked."""
         path = self.repo / file.path
         try:
-            ansible_core = read_versions(self.repo / file.ansible_core_from).entries["ansible_core_version"]
-        except (OSError, KeyError) as exc:
-            self.failed.append(f"ansible_core_version: {type(exc).__name__}: {exc}")
+            ansible_core = pinned_version(self.repo / file.ansible_core_from, "ansible-core")
+        except (OSError, LookupError, ValueError) as exc:
+            self.failed.append(f"ansible-core: {type(exc).__name__}: {exc}")
             return
         core = Version(ansible_core)
         pinned, unpinned = read_collections(path)

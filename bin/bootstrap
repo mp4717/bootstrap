@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The base tools for this user (macOS, Ubuntu, Fedora), at the versions pinned in versions.yml: uv,
-# Python as python / python3, ansible-core, and ~/.local/bin on PATH. Only what every repo that builds
-# on it needs to run: collections and ansible-lint are not installed here.
+# Python as python / python3, and ~/.local/bin on PATH; and ansible-core, exactly as ansible/uv.lock has it
+# (with every package it depends on). Only what every repo that builds on it needs to run: collections and
+# ansible-lint are not installed here.
 # Needs nothing else: the repos that build on it run it first. Safe to run again: every step checks
 # first and only acts when needed.
 #
@@ -17,11 +18,12 @@ versions="$repo/versions.yml"
 source "$repo/lib/pins.sh"
 UV_VERSION="$(pin uv_version "$versions")"
 UV_INSTALLER_SHA256="$(pin uv_installer_sha256 "$versions")"
-ANSIBLE_CORE_VERSION="$(pin ansible_core_version "$versions")"
 PYTHON_VERSION="$(pin python_version "$versions")"
 export PATH="$HOME/.local/bin:$PATH"
 os="$(uname -s)"
 login_user="${USER:-$(id -un)}"   # unset in some su / non-login shells
+work="$(mktemp -d)"   # the uv installer, the locked versions of the Ansible toolchain
+trap 'rm -rf "$work"' EXIT
 
 # Output: one row per tool (✓ name version where  details); a line of its own only for what changes
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then green=$'\e[32m' dim=$'\e[2m' reset=$'\e[0m'
@@ -73,8 +75,7 @@ have_uv="$("$own_uv" --version 2>/dev/null | awk '{print $2}' || true)"   # "uv 
 if [[ "$have_uv" != "$UV_VERSION" ]]; then
   say "Installing uv $UV_VERSION"
   # Downloaded first and run only if it is the pinned installer, not piped straight into sh
-  installer="$(mktemp)"
-  trap 'rm -f "$installer"' EXIT
+  installer="$work/install.sh"
   curl -LsSf -o "$installer" "https://astral.sh/uv/$UV_VERSION/install.sh"
   if command -v sha256sum >/dev/null; then got="$(sha256sum "$installer")"   # Linux
   else got="$(shasum -a 256 "$installer")"                                    # macOS
@@ -104,7 +105,12 @@ if ! python_ready; then
 fi
 ok Python "$PYTHON_VERSION" "$HOME/.local/bin/python3"
 
-# 4. ansible-core on that Python, pinned
+# 4. ansible-core on that Python, with exactly the versions of ansible/uv.lock: the lock's packages (without the lint
+#    group) are the install's constraints, and the environment counts as installed only when it has those and nothing
+#    else. The repos lint with the same lock (bin/ansible-lint), so lint and playbooks run on the same packages.
+uv export --project "$repo/ansible" --frozen --no-hashes --no-emit-project --no-header --quiet --output-file "$work/ansible.txt"
+ANSIBLE_CORE_VERSION="$(sed -n 's/^ansible-core==\([^ ;]*\).*/\1/p' "$work/ansible.txt")"
+[[ -n "$ANSIBLE_CORE_VERSION" ]] || { echo "No ansible-core in $repo/ansible/uv.lock" >&2; exit 1; }
 tools="$(uv tool dir)"
 # This script (then setup-toolchain) used to install the whole ansible package (every collection) with ansible-lint, as the uv
 # tool "ansible": it holds the same commands, so it goes first
@@ -112,22 +118,40 @@ if [[ -d "$tools/ansible" ]]; then
   say "Removing the ansible package (ansible-core replaces it)"
   uv tool uninstall ansible
 fi
+# Asked of the environment's own Python, with packaging (one of ansible-core's dependencies) to read the lock's lines and
+# their markers: the pinned Python, and every package at its locked version, none missing and none more.
+# shellcheck disable=SC2016   # Python, not shell
+matches_lock='
+import importlib.metadata as m, platform, sys
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+want = {}
+for line in open(sys.argv[2]):
+    if line[:1].isalnum():
+        req = Requirement(line.strip())
+        if req.marker is None or req.marker.evaluate():
+            want[canonicalize_name(req.name)] = next(iter(req.specifier)).version
+have = {canonicalize_name(d.name): d.version for d in m.distributions()}
+sys.exit(platform.python_version() != sys.argv[1] or have != want)
+'
 ansible_ready() {
-  local have command
-  have="$("$tools/ansible-core/bin/python" -c \
-    'import importlib.metadata as m, platform; print(m.version("ansible-core"), platform.python_version())' 2>/dev/null)" || return 1
-  [[ "$have" == "$ANSIBLE_CORE_VERSION $PYTHON_VERSION" ]] || return 1
+  local command
+  "$tools/ansible-core/bin/python" -I -c "$matches_lock" "$PYTHON_VERSION" "$work/ansible.txt" >/dev/null 2>&1 || return 1
   # The environment alone isn't enough: callers need working links to its commands on PATH.
   for command in ansible ansible-playbook ansible-vault ansible-galaxy ansible-inventory; do
     [[ -x "$HOME/.local/bin/$command" && "$HOME/.local/bin/$command" -ef "$tools/ansible-core/bin/$command" ]] || return 1
     "$HOME/.local/bin/$command" --version >/dev/null 2>&1 || return 1
   done
 }
-# On the same Python as python3 (a new pin reinstalls it); missing or broken commands are repaired too.
+# On the same Python as python3 (a new pin reinstalls it, as does a new lock); missing or broken commands are repaired too.
 if ! ansible_ready; then
   say "Installing ansible-core $ANSIBLE_CORE_VERSION"
-  uv tool install --force --managed-python --python "$PYTHON_VERSION" "ansible-core==$ANSIBLE_CORE_VERSION"
-  ansible_ready || { echo "ansible-core $ANSIBLE_CORE_VERSION did not provide working commands in $HOME/.local/bin" >&2; exit 1; }
+  uv tool install --force --managed-python --python "$PYTHON_VERSION" --constraints "$work/ansible.txt" \
+    "ansible-core==$ANSIBLE_CORE_VERSION"
+  ansible_ready || {
+    echo "ansible-core $ANSIBLE_CORE_VERSION did not install as $repo/ansible/uv.lock has it, with working commands in $HOME/.local/bin" >&2
+    exit 1
+  }
 fi
 ok Ansible "$ANSIBLE_CORE_VERSION" "$HOME/.local/bin/ansible" "ansible-core"
 

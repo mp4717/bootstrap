@@ -1,6 +1,7 @@
 """Run the real bin/bootstrap against fake uv, curl, Ansible and login shells; never downloads anything.
 
-The script runs on a sandboxed PATH: the fakes, then links to just the host tools it needs (HOST_TOOLS)."""
+The script runs on a sandboxed PATH: the fakes, then links to just the host tools it needs (HOST_TOOLS). The fake uv hands
+`uv export` to the real one, which only reads ansible/uv.lock: the script gets the real lock's versions."""
 
 import hashlib
 import os
@@ -42,6 +43,7 @@ case "$*" in
       ln -sf "$BOOTSTRAP_TEST_TOOLS/ansible-core/bin/$command" "$HOME/.local/bin/$command"
     done ;;
   "tool uninstall "*) echo "$*" >> "$BOOTSTRAP_TEST_UV_LOG" ;;
+  "export "*) exec "$BOOTSTRAP_TEST_REAL_UV" "$@" ;;
   *) exit 9 ;;
 esac
 '''
@@ -50,7 +52,7 @@ esac
 @pytest.fixture
 def run_bootstrap(tmp_path):
     checkout = tmp_path / "bootstrap"
-    for name in ("bin/bootstrap", "lib/pins.sh", "versions.yml"):   # nothing else: the script needs no other repo
+    for name in ("bin/bootstrap", "lib/pins.sh", "versions.yml", "ansible/pyproject.toml", "ansible/uv.lock"):   # no other repo
         dest = checkout / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, dest)
@@ -67,7 +69,8 @@ def run_bootstrap(tmp_path):
         return path
 
     python_stub = stub("python-stub", 'printf "%s\\n" "$BOOTSTRAP_TEST_PYTHON_VERSION"')
-    ansible_python_stub = stub("ansible-python-stub", 'printf "%s\\n" "$BOOTSTRAP_TEST_PINNED"')
+    # The environment's Python as bootstrap asks it: whether it matches the lock (it does, as the fake uv installs it)
+    ansible_python_stub = stub("ansible-python-stub", '[[ "$1 $2" == "-I -c" ]]')
     ansible_command_stub = stub("ansible-command-stub", '[[ "$*" == --version ]]')
 
     # uv's tool folder, with its Python and the commands linked into ~/.local/bin
@@ -127,6 +130,7 @@ def run_bootstrap(tmp_path):
     fish.write_text("#!/bin/bash\nexit 1\n")
     fish.chmod(0o755)
     uv_log = tmp_path / "uv.log"
+    real_uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
     curl_log = tmp_path / "curl.log"
     installer_log = tmp_path / "installer.log"
 
@@ -161,7 +165,7 @@ def run_bootstrap(tmp_path):
             "BOOTSTRAP_TEST_INSTALLER": str(installer),
             "BOOTSTRAP_TEST_INSTALLER_LOG": str(installer_log),
             "BOOTSTRAP_TEST_CURL_LOG": str(curl_log),
-            "BOOTSTRAP_TEST_PINNED": " ".join(pin(key) for key in ("ansible_core_version", "python_version")),
+            "BOOTSTRAP_TEST_REAL_UV": real_uv,
             "BOOTSTRAP_TEST_PYTHON_VERSION": pin("python_version"),
             "BOOTSTRAP_TEST_PYTHON_STUB": str(python_stub),
             "BOOTSTRAP_TEST_ANSIBLE_PYTHON_STUB": str(ansible_python_stub),

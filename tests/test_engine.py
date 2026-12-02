@@ -188,12 +188,20 @@ REQUIREMENTS = '''collections:
 
 def check_collections(tmp_path, capsys, *argv):
     (tmp_path / "requirements.yml").write_text(REQUIREMENTS)
-    bootstrap = tmp_path / "bootstrap"   # bootstrap's versions.yml: the ansible-core the collections must run on
-    bootstrap.mkdir()
-    (bootstrap / "versions.yml").write_text('ansible_core_version: "2.22.0"\n')
-    files = [Requirements("requirements.yml", ansible_core_from=bootstrap / "versions.yml")]
+    toolchain = tmp_path / "bootstrap/ansible"   # bootstrap's Ansible toolchain: the ansible-core the collections must run on
+    toolchain.mkdir(parents=True)
+    (toolchain / "pyproject.toml").write_text('[project]\ndependencies = ["ansible-core==2.22.0", "cryptography<51"]\n')
+    files = [Requirements("requirements.yml", ansible_core_from=toolchain / "pyproject.toml")]
     code, out, _ = check(tmp_path, capsys, files, *argv, pages=GALAXY_PAGES)
     return code, out, tmp_path / "requirements.yml"
+
+
+def test_collections_need_an_exact_ansible_core_pin(tmp_path, capsys):
+    (tmp_path / "requirements.yml").write_text(REQUIREMENTS)
+    (tmp_path / "toolchain.toml").write_text('[project]\ndependencies = ["ansible-core>=2.20"]\n')
+    code, _, err = check(tmp_path, capsys, [Requirements("requirements.yml", ansible_core_from=tmp_path / "toolchain.toml")],
+                         pages=GALAXY_PAGES)
+    assert code == 2 and "ansible-core: LookupError: no ansible-core==<version> in the dependencies of" in " ".join(err.split())
 
 
 def test_collections_are_compared_with_the_latest_that_runs_on_the_pinned_ansible_core(tmp_path, capsys):

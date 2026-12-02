@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# ansible-lint from ansible/uv.lock (its lint group): the same ansible-core and packages that bin/bootstrap installs
+# to run the playbooks, by the same lock, with ansible-lint and its own dependencies added. For working on the repos
+# that build on bootstrap (their *-lint commands run it); never installed: uv keeps its environment in
+# ~/.cache/bootstrap/ansible-lint, synced to exactly the lock on every run. Options go straight to ansible-lint; run it in
+# the folder of the Ansible project, as ansible-lint itself.
+#
+#   ansible-lint [ansible-lint options]
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"   # uv (bootstrap)
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# shellcheck source=../lib/pins.sh
+source "$repo/lib/pins.sh"
+python_version="$(pin python_version "$repo/versions.yml")"
+export UV_PROJECT_ENVIRONMENT="$HOME/.cache/bootstrap/ansible-lint"
+exec uv run --quiet --managed-python --python "$python_version" --project "$repo/ansible" --frozen --exact --group lint \
+  ansible-lint "$@"

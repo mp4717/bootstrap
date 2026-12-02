@@ -15,7 +15,7 @@ PATH_LINES = ('# Added by bootstrap: uv, Python and the tools they install live 
 def test_runs_without_any_other_repo(run_bootstrap):
     result = run_bootstrap()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert sorted(p.name for p in run_bootstrap.checkout.iterdir()) == ["bin", "lib", "versions.yml"]
+    assert sorted(p.name for p in run_bootstrap.checkout.iterdir()) == ["ansible", "bin", "lib", "versions.yml"]
 
 
 def test_puts_the_pinned_python_on_path(run_bootstrap):
@@ -110,17 +110,44 @@ def test_stops_when_ansible_install_does_not_restore_the_commands(run_bootstrap)
     (run_bootstrap.home / ".local/bin/ansible-playbook").unlink()
     result = run_bootstrap(extra_env={"BOOTSTRAP_TEST_SKIP_ANSIBLE_INSTALL": "1"})
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "did not provide working commands" in result.stderr
+    assert "did not install as" in result.stderr and "ansible/uv.lock has it, with working commands in" in result.stderr
     assert not re.search(r"^✓ Ansible", result.stdout, re.MULTILINE)
 
 
-def test_installs_only_ansible_core_when_another_is_found(run_bootstrap):
-    (run_bootstrap.tools / "ansible-core/bin/python").write_text("#!/bin/bash\necho 2.0.0 3.13.0\n")
+def test_installs_ansible_core_as_locked_when_the_environment_differs(run_bootstrap):
+    (run_bootstrap.tools / "ansible-core/bin/python").write_text("#!/bin/bash\nexit 1\n")   # not as the lock has it
     result = run_bootstrap()
     assert result.returncode == 0, result.stdout + result.stderr
-    pinned = re.search(r'^ansible_core_version: "([^"]+)"', (run_bootstrap.checkout / "versions.yml").read_text(), re.MULTILINE)[1]
-    assert run_bootstrap.uv[-1] == (f"tool install --force --managed-python --python {run_bootstrap.python_version} "
-                                    f"ansible-core=={pinned}")
+    pinned = re.search(r'"ansible-core==([^"]+)"', (REPO / "ansible/pyproject.toml").read_text())[1]
+    install = re.fullmatch(rf"tool install --force --managed-python --python {re.escape(run_bootstrap.python_version)} "
+                           rf"--constraints (\S+) ansible-core=={re.escape(pinned)}", run_bootstrap.uv[-1])
+    assert install, run_bootstrap.uv
+    assert re.search(rf"^✓ Ansible +{re.escape(pinned)} ", result.stdout, re.MULTILINE)
+
+
+def _matches_lock(python: str, lock: Path, python_version: str) -> int:
+    """bin/bootstrap's own check, run by `python`: 0 when its environment is exactly `lock`, on `python_version`."""
+    script = subprocess.run(["bash", "-c", f"""eval "$(sed -n "/^matches_lock='/,/^'$/p" {REPO / 'bin/bootstrap'})"; """
+                             'printf %s "$matches_lock"'], capture_output=True, text=True, check=True).stdout
+    assert "canonicalize_name" in script
+    return subprocess.run([python, "-I", "-c", script, python_version, str(lock)], check=False).returncode
+
+
+def test_the_environment_matches_the_lock_only_when_every_package_does(tmp_path):
+    # This test environment stands in for ansible-core's: it has packaging, as ansible-core's has
+    import importlib.metadata as m
+    import platform
+    import sys
+    have = sorted(f"{d.name}=={d.version}" for d in m.distributions())
+    lock = tmp_path / "lock.txt"
+    lock.write_text("\n".join(have) + "\n    # via something\nnot-for-us==1.0 ; sys_platform == 'nowhere'\n")
+    assert _matches_lock(sys.executable, lock, platform.python_version()) == 0
+    assert _matches_lock(sys.executable, lock, "3.0.0") == 1   # another Python
+    lock.write_text("\n".join(have[1:]) + "\n")   # one package more than the lock has
+    assert _matches_lock(sys.executable, lock, platform.python_version()) == 1
+    name = have[0].split("==")[0]
+    lock.write_text("\n".join([f"{name}==0.0.0.1", *have[1:]]) + "\n")   # one at another version
+    assert _matches_lock(sys.executable, lock, platform.python_version()) == 1
 
 
 def test_removes_the_whole_ansible_package_it_used_to_install(run_bootstrap):

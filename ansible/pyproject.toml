@@ -1,0 +1,23 @@
+# The Ansible toolchain, locked: one resolution (uv.lock, next to this file) for what runs the playbooks and what
+# lints them, so the two can't differ in any package. Not a package of its own: only the versions.
+#
+#   dependencies  ansible-core, installed by bin/bootstrap with exactly the locked versions (uv export, as constraints)
+#   lint group    ansible-lint, for working on the repos: never installed, bin/ansible-lint runs it from this lock
+#
+# bootstrap-outdated checks these pins, bootstrap-update moves them and runs uv lock.
+[project]
+name = "ansible-toolchain"
+version = "1.0.0"
+requires-python = "==3.13.*"
+dependencies = [
+    "ansible-core==2.22.1",
+    # Until ansible-core stops importing DSA, which cryptography 51 deprecates (a warning from every command)
+    "cryptography<51",
+]
+
+[dependency-groups]
+lint = ["ansible-lint==26.11.1"]
+
+[tool.uv]
+package = false
+default-groups = []

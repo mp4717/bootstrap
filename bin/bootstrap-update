@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writes the newer versions (no tables: those are bootstrap-outdated's): into versions.yml (with uv's installer
-# checksum) and pyproject.toml (then uv lock). Writes nothing if a lookup or a write failed. Check with git diff.
+# checksum), ansible/pyproject.toml and pyproject.toml (then uv lock). Writes nothing if a lookup or a write failed.
+# Check with git diff.
 #
 #   bootstrap-update              every pin that is behind
 #   bootstrap-update pin ...      only these (names as in the Pin column; checksums move with their pin)

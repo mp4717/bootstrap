@@ -15,6 +15,6 @@ uv_installer_sha256: "51781aafe6950cc659f79873e1bdca55fbb9da6e0ef650bf98093a0f0a
 # Python: python / python3 for the user and Ansible's, uv-managed (downloaded if missing)
 python_version: "3.13.18"
 
-# ansible-core alone (ansible-playbook, ansible-vault, ansible-galaxy, ansible.builtin), installed by
-# bootstrap with uv. A repo that needs collections installs them itself, pinned.
-ansible_core_version: "2.22.0"
+# ansible-core (ansible-playbook, ansible-vault, ansible-galaxy, ansible.builtin) and ansible-lint aren't pinned here:
+# ansible/pyproject.toml has them, locked together with everything they depend on (ansible/uv.lock).
+# A repo that needs collections installs them itself, pinned.

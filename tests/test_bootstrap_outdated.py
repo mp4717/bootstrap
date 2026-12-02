@@ -34,7 +34,6 @@ def repo(tmp_path):
 uv_version: "1.0.0"
 uv_installer_sha256: "{"a" * 64}"
 python_version: "3.13.1"
-ansible_core_version: "2.20.0"     # what runs playbooks
 new_tool: "4.5.6"
 ''',
         "pyproject.toml": '''[project]
@@ -43,7 +42,14 @@ dependencies = ["rich==15.0.0"]
 [project.optional-dependencies]
 dev = ["ruff==0.1.0", "pytest==9.0.0"]
 ''',
+        "ansible/pyproject.toml": '''[project]
+name = "ansible-toolchain"
+dependencies = ["ansible-core==2.20.0", "cryptography<51"]
+[dependency-groups]
+lint = ["ansible-lint==26.1.0"]
+''',
     }.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text(text)
     return tmp_path
 
@@ -55,6 +61,8 @@ PAGES = {
     "https://astral.sh/uv/1.1.0/install.sh": b"the installer of 1.1.0",
     "https://pypi.org/pypi/ansible-core/json": pypi_page({"2.20.0": "2026-01-01", "2.20.5": "2026-09-01", "2.21.3": "2026-10-05",
                                                           "2.22.0": "2026-11-01"}),
+    "https://pypi.org/pypi/cryptography/json": pypi_page({"50.0.2": "2026-09-30"}),
+    "https://pypi.org/pypi/ansible-lint/json": pypi_page({"26.1.0": "2026-01-01"}),
     "https://pypi.org/pypi/rich/json": pypi_page({"15.0.0": "2026-01-01"}),
     "https://pypi.org/pypi/ruff/json": pypi_page({"0.1.0": "2026-01-01", "0.2.0": "2026-11-07"}),
     "https://pypi.org/pypi/pytest/json": pypi_page({"9.0.0": "2026-01-01", "9.0.1": "2026-11-13"}),
@@ -87,7 +95,7 @@ def lines(text):
 def test_needs_no_other_repo(repo, capsys):
     code, out, _ = run(repo, capsys)
     assert code == 0 and "To update all pins: bootstrap-update" in lines(out)
-    assert sorted(p.name for p in repo.iterdir()) == ["pyproject.toml", "versions.yml"]
+    assert sorted(p.name for p in repo.iterdir()) == ["ansible", "pyproject.toml", "versions.yml"]
 
 
 def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
@@ -98,9 +106,13 @@ def test_lists_every_pin_by_kind_in_the_order_of_its_file(repo, capsys):
         header,
         "uv astral.sh installer 1.0.0 1.1.0 13 days",   # a program; PyPI only lists its versions
         "python Python, via uv 3.13.1 3.13.4 ?",
-        "ansible-core Python package 2.20.0 2.22.0 74 days",   # 74 days: since 2.20.5, the first release after the pin
         # the notes, below the table: they don't widen it
         "python: the latest 3.13 this uv can install",   # its minor version stays: 3.14 is not suggested
+        str(repo / "ansible/pyproject.toml"),   # the Ansible toolchain: what runs the playbooks, and the lint group
+        "Pin Category Pinned Latest Waiting",
+        "ansible-core dependencies 2.20.0 2.22.0 74 days",   # 74 days: since 2.20.5, the first release after the pin
+        "cryptography <51 50.0.2",   # a range the latest is inside: not behind
+        "ansible-lint lint group 26.1.0 26.1.0",
         str(repo / "pyproject.toml"),   # one table, a Category per section; all Python packages: no Kind
         "Pin Category Pinned Latest Waiting",
         "rich dependencies 15.0.0 15.0.0",
@@ -137,13 +149,12 @@ def test_update_writes_the_newer_versions_and_uvs_installer_checksum(repo, capsy
     digest = hashlib.sha256(b"the installer of 1.1.0").hexdigest()
     expected = (before.replace('uv_version: "1.0.0"', 'uv_version: "1.1.0"')
                 .replace(f'uv_installer_sha256: "{"a" * 64}"', f'uv_installer_sha256: "{digest}"')
-                .replace('python_version: "3.13.1"', 'python_version: "3.13.4"')
-                .replace('ansible_core_version: "2.20.0"     # what runs playbooks',
-                         'ansible_core_version: "2.22.0"     # what runs playbooks'))
+                .replace('python_version: "3.13.1"', 'python_version: "3.13.4"'))
     assert (repo / "versions.yml").read_text() == expected   # comments and the other lines as they were
+    assert '"ansible-core==2.22.0"' in (repo / "ansible/pyproject.toml").read_text()
     said = out.splitlines()
     at = said.index(f"Updated {repo / 'versions.yml'}:")   # flush left; then one line per new version
-    assert said[at + 1:at + 4] == ["  uv 1.1.0", "  python 3.13.4", "  ansible-core 2.22.0"]
+    assert said[at + 1:at + 4] == ["  uv 1.1.0", "  python 3.13.4", f"Updated {repo / 'ansible/pyproject.toml'}:"]
 
 
 def test_without_update_nothing_is_written(repo, capsys):
@@ -166,7 +177,7 @@ def test_update_bumps_pyprojects_pins_and_locks(repo, capsys):
     _, out, _ = run(repo, capsys, "--update")
     assert (repo / "pyproject.toml").read_text() == before.replace("ruff==0.1.0", "ruff==0.2.0").replace("pytest==9.0.0",
                                                                                                        "pytest==9.0.1")
-    assert LOCKED == [["uv", "lock", "--project", str(repo)]]
+    assert LOCKED == [["uv", "lock", "--project", str(repo / "ansible")], ["uv", "lock", "--project", str(repo)]]
     assert f"Updated {repo / 'pyproject.toml'}:\n  ruff 0.2.0\n  pytest 9.0.1\n" in out
 
 
@@ -230,9 +241,10 @@ def test_update_with_names_writes_only_those_pins(repo, capsys):
     before = (repo / "versions.yml").read_text(), (repo / "pyproject.toml").read_text()
     code, out, _ = run(repo, capsys, "--update", "Ruff", "ansible_core")   # case, and _ against -, don't matter
     assert code == 0
-    assert (repo / "versions.yml").read_text() == before[0].replace('"2.20.0"', '"2.22.0"')   # not uv nor python
+    assert (repo / "versions.yml").read_text() == before[0]   # not uv nor python
+    assert '"ansible-core==2.22.0"' in (repo / "ansible/pyproject.toml").read_text()
     assert (repo / "pyproject.toml").read_text() == before[1].replace("ruff==0.1.0", "ruff==0.2.0")   # not pytest
-    assert LOCKED == [["uv", "lock", "--project", str(repo)]]
+    assert LOCKED == [["uv", "lock", "--project", str(repo / "ansible")], ["uv", "lock", "--project", str(repo)]]
     assert "pytest 9.0.1" not in lines(out) and "ruff 0.2.0" in lines(out)
     assert "Pin Kind Pinned Latest Waiting" not in lines(out)   # no tables: they are bootstrap-outdated's
 

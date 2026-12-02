@@ -164,7 +164,7 @@ class Pyproject:
 @dataclass(frozen=True)
 class Requirements:
     """An Ansible requirements.yml: its collections, from Ansible Galaxy, compared with the latest release that runs on
-    the ansible_core_version of the versions.yml at `ansible_core_from`. Unlike the other paths, `ansible_core_from` is an
-    absolute Path: that file is in another repo (bootstrap's)."""
+    the ansible-core pinned (==) in the dependencies of the pyproject.toml at `ansible_core_from`. Unlike the other paths,
+    `ansible_core_from` is an absolute Path: that file is in another repo (bootstrap's ansible/pyproject.toml)."""
     path: str
     ansible_core_from: Path
